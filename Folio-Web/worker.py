@@ -142,6 +142,11 @@ class Encoder:
             raise Stop(j.failure) from None
 
 def load_engine():
+    # Community Cloud installs from the repository root. Jobs run in scratch folders.
+    bundled=Path(__file__).resolve().parent/'storm'
+    if not (bundled/'knowledge_storm'/'__init__.py').is_file():
+        raise Stop('Missing STORM files. Upload the storm folder beside app.py.')
+    sys.path.insert(0,str(bundled))
     from unittest.mock import patch
     import litellm
     with patch('litellm.caching.caching.Cache',return_value=None):

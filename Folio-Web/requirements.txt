@@ -1,5 +1,11 @@
 -c constraints.txt
-./storm
+wikipedia==1.4.0
+toml
+langchain-text-splitters
+trafilatura
+qdrant-client
+langchain-qdrant
+diskcache
 streamlit==1.49.1
 litellm==1.53.1
 dspy-ai==2.4.9

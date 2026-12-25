@@ -22,7 +22,7 @@ def guide():
     st.write('Open the console, sign up and choose a project or workspace. Check API billing and region access. Create a restricted API key and copy it into the matching masked field. Test that component. Chat subscriptions may exclude API access.')
     st.write('API keys stay in this session and are sent to the server to run your requests. Only enter keys if you trust the host.')
     st.caption('Link review attempted 25 Dec 2026. Some consoles require login or were inaccessible. Confirm quota, expiry and model availability before use.')
-    for row in Path('services.txt').read_text().splitlines():
+    for row in Path(__file__).with_name('services.txt').read_text(encoding='utf8').splitlines():
         n,*links=row.split()
         st.markdown('**'+n.replace('_',' ')+'**  '+' · '.join(f'[{label}](https://{url})' for label,url in zip(['Console / keys','Rates','Docs'],links) if url!='-'))
     st.caption('Compatible and custom services use your chosen operator’s console and rates. Retired Microsoft Bing Search has no preset. For a supported replacement use Custom.')
