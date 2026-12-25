@@ -190,7 +190,7 @@ def home():
 def writing_choice():
     review=st.checkbox('Review outline before writing',key='cfg_review')
     if review:
-        st.caption('Folio will research your topic and create an outline. You can edit it or use it as written.')
+        st.caption('Review the headings after brainstorming. You can still let Folio choose sources and write the article.')
     else:
         st.caption('Automatic writing is on. Folio will research your topic, create the outline and write the article in one run.')
     return review
@@ -268,12 +268,23 @@ def source_label(p,n):
     title=(record.get('title') or '').strip() or record.get('url') or 'Untitled source'
     return f'[{n}] {title}' + (' · EXCLUDED' if record['excluded'] else '')
 
-def outline(p,busy):
-    if p['outline'] and not p.get('approved') and not p['co']:
-        st.caption('Folio created this outline for you. Choose Write from saved outline above to use it as is.')
-    st.caption('Edit, reorder or remove lines. Use # for a section and ## for a subsection. Save before drafting.')
+def outline(p,busy,run,locked):
+    st.caption('Edit, reorder or remove lines. Use # for a section and ## for a subsection.')
     old=p['outline']
-    val=st.text_area('Section order',old,height=250,key=p['id']+old)
+    val=st.text_area('Section order',old,height=250,key=p['id']+old,disabled=busy)
+    def validate():
+        if not re.fullmatch(r'(?m)#[ ]+[^#\n]+(?:\n#{1,6} +[^#\n]+)*',val.strip()):
+            raise Stop('Start each line with # and a space. Remove empty lines.')
+    if old:
+        st.caption('Automatic selection saves these headings, clears manual source preferences and ranks evidence for each section. Excluded sources stay excluded. Drafting may run additional searches.')
+        if st.button('Choose sources automatically and write',type='primary',disabled=busy or locked):
+            validate()
+            p.update(outline=val.strip(),approved=True,links={},stale=bool(p['versions']))
+            p.pop('pending',None)
+            desk.save(p)
+            run('Draft')
+    st.subheader('Source preferences (optional)')
+    st.caption('Pick sources to prioritise, or leave a section empty for automatic selection. Save your preferences before using Write from saved outline.')
     links={}
     for i,h in enumerate(val.splitlines()):
         if not h.strip():continue
@@ -281,9 +292,9 @@ def outline(p,busy):
                  and subject_score(p['topic'],a['title'],a['text'],h)]
         default=[n for n in p['links'].get(h,[]) if n in options]
         links[h]=st.multiselect(label(h)+' · related sources',options,default,format_func=lambda n:source_label(p,n),key=f"link{p['id']}{i}{h}")
-        if not any(not p['sources'][n]['excluded'] and p['sources'][n]['text'] for n in links[h]):st.caption('Needs evidence review')
+        if not links[h]:st.caption('Automatic selection' if options else 'No matching sources yet. Folio may search while drafting.')
     if st.button('Save approved outline',disabled=busy):
-        if not re.fullmatch(r'(?m)#[ ]+[^#\n]+(?:\n#{1,6} +[^#\n]+)*',val.strip()):raise Stop('Start each line with # and a space. Remove empty lines.')
+        validate()
         p.update(outline=val.strip(),approved=True,links=links,stale=bool(p['versions']))
         commit(p)
 def discussion(p,busy,node='',links=()):
@@ -466,7 +477,8 @@ def workspace(p,j):
     def run(action,arg=''):
         desk.launch(p,c,keys,action,arg)
         if action=='Start' and not p['co']:S[writing_key]=(c['review'],len(p['versions']))
-        elif action=='Map report' or (action in ('Draft','Improve') and not p['co']):S[writing_key]=(False,len(p['versions']))
+        elif action=='Map report' or (action in ('Draft','Improve') and (not p['co'] or view=='Outline')):
+            S[writing_key]=(False,len(p['versions']))
         st.rerun()
     interviews=desk.interview_turns(p)
     gaps=sum(desk.unanswered(t) or any(not on_topic(p['topic'],r) for r in t['search_results']) for t in interviews)
@@ -574,7 +586,7 @@ def workspace(p,j):
             elif p['turns'] and not p['co']:
                 q=st.text_input('Follow-up',key='ask'+str(len(p['turns'])))
                 if st.button('Ask follow-up',disabled=busy or not q.strip()):run('Ask',(node.strip('# ')+' · ' if node else '')+q)
-        if view=='Outline':outline(p,busy)
+        if view=='Outline':outline(p,busy,run,locked or bool(gaps and gaps==len(interviews) and not p['versions']))
         if view=='Article':article(p,busy,run,locked)
         if view=='Sources':
             if not busy and p['sources']:
