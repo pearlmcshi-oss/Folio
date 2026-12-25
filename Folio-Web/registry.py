@@ -38,7 +38,8 @@ ROLES=['Interview','Questions','Synthesis','Outline','Writing','Polishing','Roun
 
 LOCAL_SERVERS=[]
 LOCAL=[]
-CHAT={n:CHAT[n] for n in ('Groq','OpenAI','Claude')}
+CHAT={n:CHAT[n] for n in ('Groq','OpenAI','Claude','Mistral','DeepSeek','OpenRouter')}
+CHAT['DeepSeek']=('openai/deepseek-flash','https://api.deepseek.com')
 WEB=['DuckDuckGo','Wikipedia','You.com','Tavily','Brave']
 PRESETS={'Groq · free plan (18+)':('Groq',['DuckDuckGo'],'General Web'),
          'Academic':('Groq',['PubMed','Europe PMC'],'Academic'),
@@ -48,6 +49,7 @@ def scope(name,base=''):
     return name+'-'+hashlib.sha256(base.encode()).hexdigest()[:16]
 
 def order(c):
+    if c.get('test_you_only'):return ['You.com']
     mode=c['mode']
     chosen=c['sources']
     if mode=='Academic':

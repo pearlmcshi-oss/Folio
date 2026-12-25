@@ -16,7 +16,34 @@ def credential(name,base=''):
     def clear_approval():
         S.pop('approve_'+name,None)
     val=st.text_input(name+' API key',type='password',key=k,on_change=clear_approval)
-    return val
+    return val.strip()
+
+def prioritize_source(service):
+    S.cfg_mode='General Web'
+    S.cfg_sources=[service]+[s for s in S.cfg_sources if s!=service]
+
+def search_credentials(c):
+    st.subheader('Search API keys')
+    st.caption('Optional · Entering a key does not start a search. Keys are held for this session on the host. Clear the field to forget a key.')
+    services=['You.com','Tavily','Brave']
+    active=order(c)
+    keys={}
+    for service,tab in zip(services,st.tabs(services)):
+        with tab:
+            if service!='You.com':
+                url='https://app.tavily.com' if service=='Tavily' else 'https://api-dashboard.search.brave.com'
+                st.caption(f'[Get a {service} key]({url}) · Check pricing before use.')
+            value=credential(service)
+            if service in active:
+                keys[service]=value
+                st.caption(f'Search priority {active.index(service)+1} · Remove from Ordered sources to disable.')
+            else:st.caption('Inactive · Your key will stay out of research jobs.')
+            if active[0]!=service:
+                st.button(f'Use {service} first',on_click=prioritize_source,args=(service,),
+                    help='Switch to General Web and search this source first. Other selected sources remain available.')
+            if c['free'] and service in active:
+                st.warning('Keyless search only is on. Turn it off to use this service.')
+    return keys
 def guide():
     st.subheader('Connect a service')
     st.write('Open the console, sign up and choose a project or workspace. Check API billing and region access. Create a restricted API key and copy it into the matching masked field. Test that component. Chat subscriptions may exclude API access.')
@@ -39,26 +66,56 @@ def preset(label):
     for k in list(S):
         if k.startswith(('cfg_model','cfg_role','cfg_base','cfg_emodel')):del S[k]
 
+GEMINI_WORKSPACE='Gemini · separate 18+ workspace'
+
+def select_chat_provider(previous):
+    S['show_gemini_workspace']=S.cfg_chat==GEMINI_WORKSPACE
+    if S.show_gemini_workspace:
+        S.cfg_chat=previous
+
+def chat_provider():
+    options=list(CHAT)
+    if 'Gemini' not in CHAT:
+        options.insert(3,GEMINI_WORKSPACE)
+    provider=st.selectbox('Chat provider',options,key='cfg_chat',
+        on_change=select_chat_provider,args=(S.cfg_chat,))
+    if S.get('show_gemini_workspace') and 'Gemini' not in CHAT:
+        st.info(f'[Google’s Gemini API terms](https://ai.google.dev/gemini-api/terms) restrict use on sites likely to be accessed by minors. This site still uses {provider}. Your keys and research stay here.')
+        url=st.secrets.get('gemini_workspace',{}).get('url','')
+        import re
+        if isinstance(url,str) and re.fullmatch(r'https://[a-z0-9-]+[.]streamlit[.]app/?',url):
+            st.link_button('Open Gemini workspace · approved adults only',url)
+        else:
+            st.caption('The site owner has not linked a separate Gemini workspace.')
+        if st.button('Dismiss',key='hide_gemini_workspace'):
+            S.show_gemini_workspace=False
+            st.rerun()
+    return provider
+
 def setup(help_page=False,summary=None,search_only=False):
     if 'cfg_chat' not in S:preset(next(iter(PRESETS)))
     c={}
     keys={}
     def inp(k,label,value=''):return st.text_input(label,value,key='cfg_'+k)
     with st.expander('Setup · Get started without paid APIs',expanded=help_page or not S.get('configured')):
-        st.caption('DuckDuckGo needs no key. If it is blocked, Folio tries other sources. For optional You.com search, select General Web and add You.com under Ordered sources.')
+        st.caption('DuckDuckGo needs no key. If it is blocked, Folio tries other sources.')
         st.caption('Use only your own keys on a trusted server. Google sign-in does not grant API credits. Check age requirements and billing before connecting a provider.')
         cols=st.columns(2)
         for idx,label in enumerate(PRESETS):
             cols[idx%2].button(label,on_click=preset,args=(label,),use_container_width=True)
         if S.get('notice'):st.info(S.pop('notice'))
         c['free']=st.toggle('Keyless search only · block paid services and AI calls',key='cfg_free')
-        name=c['chat']=st.selectbox('Chat provider',list(CHAT),key='cfg_chat')
+        name=c['chat']=chat_provider()
         if name==PERSONAL:
             st.info('This PC runs Qwen 1.5B locally during research. Web searches still leave the device. The portable model is separate from the app.')
         elif name in LOCAL_SERVERS:
             st.info('Install Ollama and run ollama pull qwen2.5:7b and ollama pull nomic-embed-text, or load chat and embedding models in LM Studio and start its local server. Allow several GB of storage and RAM. Use downloaded models only. Web queries leave this device.')
         else:st.warning('Check pricing and model availability. Allowances and promotional credits depend on your account. Eligibility is unverified.')
         model,base=CHAT[name]
+        if not LOCAL_SERVERS:
+            st.caption('Model · '+model.partition('/')[2])
+            consoles={'Mistral':'console.mistral.ai','OpenRouter':'openrouter.ai/keys','DeepSeek':'platform.deepseek.com/api_keys'}
+            if name in consoles:st.caption(f'[Get a {name} API key](https://{consoles[name]})')
         if name in ['Compatible','Manual LiteLLM']:base=inp('base'+name,'HTTPS API base (no secrets)')
         c['base']=base
         if name in LOCAL_SERVERS:
@@ -89,7 +146,10 @@ def setup(help_page=False,summary=None,search_only=False):
         c['wiki']=inp('wiki','Wikipedia language','en')
         c['email']=inp('email','Contact email for search API identification')
         c['auth']='None'
+        search_keys=search_credentials(c) if not LOCAL_SERVERS else {}
+        keys.update(search_keys)
         for s in order(c):
+            if s in search_keys:continue
             if s=='Z-Library':
                 c['zlibrary']=inp('zlibrary','Z-Library public catalog URL')
                 st.caption('Experimental · use a trusted HTTPS catalog homepage. Queries go to this site. Only public book descriptions can support a draft. No login or file downloads.')
@@ -138,14 +198,25 @@ def setup(help_page=False,summary=None,search_only=False):
     except Stop as e:st.warning(str(e))
     with st.expander('Test connections · API calls may be billable',expanded=help_page):
         st.caption('Tests send a short chat request, embed “research”, or search for “wetlands” with configured fallback. Search can make several calls.')
-        for col,a in zip(st.columns(3),['Chat','Embeddings','Search']):
+        tests=['Chat','Embeddings','Search']
+        if 'You.com' in search_keys:tests.append('You.com')
+        for col,a in zip(st.columns(len(tests)),tests):
             if col.button('Test '+a):
                 try:
-                    check(c,keys,a)
+                    config=c
+                    test_keys=keys
+                    if a=='You.com':
+                        a='Search'
+                        config=dict(c,test_you_only=True,domains='',start='',end='')
+                        test_keys={'You.com':keys['You.com']}
+                    elif not LOCAL_SERVERS:
+                        allowed=order(c) if a=='Search' else [name] if a=='Chat' else []
+                        test_keys={s:keys[s] for s in allowed if s in keys}
+                    check(config,test_keys,a)
                     p=desk.new('wetlands')
                     p['test']=True
                     desk.save(p)
-                    desk.launch(p,c,keys,a)
+                    desk.launch(p,config,test_keys,a)
                     S.test=p['id']
                 except Stop as e:st.error(str(e))
         if S.get('test'):test_status(S.test)
