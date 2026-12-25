@@ -165,9 +165,11 @@ def execute(j,action,arg):
     rm=Search(j)
     topic=p['topic']
     from panel import MAX_PERSONAS,parse_roles,choices,topic_roles,roster
+    from shared_ai import LITE,PROVIDERS
+    if c['chat']==LITE:MAX_PERSONAS=2
     planned=[]
     if p.get('panel'):
-        planned=parse_roles('\n'.join(n for n,_ in p['panel']),choices(topic,p['panel']))
+        planned=parse_roles('\n'.join(n for n,_ in p['panel']),choices(topic,p['panel']))[:MAX_PERSONAS]
     if action=='Search':
         if not rm(topic):raise Stop('Search · no usable evidence. Relax filters or choose another provider.')
         return 'Search passed'
@@ -201,7 +203,7 @@ def execute(j,action,arg):
             if self.role=='Interview':
                 system+=' For queries use short keyword phrases with the named subject. For answers cite supported facts first, then identify specific gaps. Avoid speculation.'
             msgs=[dict(role='system',content=system)]+(messages or [dict(role='user',content=prompt)])
-            if name=='Folio AI':
+            if name in PROVIDERS:
                 from shared_ai import complete
                 return complete(j,msgs,limit,action=='Chat')
             j.reserve(name,len(json.dumps(msgs,ensure_ascii=False).encode())+limit+128,name in LOCAL)
@@ -292,7 +294,7 @@ def execute(j,action,arg):
             runner.knowledge_base=k.KnowledgeBase.from_dict(state['kb'],cfg.knowledge_base_lm,args.node_expansion_trigger_count,enc)
             runner.conversation_history=[k.ConversationTurn.from_dict(v) for v in state['history']]
             dm.experts.clear()
-            members=planned or roster(p)
+            members=planned or roster(p)[:MAX_PERSONAS]
             queue=[e['role_name'] for e in state['experts']]
             if set(queue)=={n for n,_ in members}:
                 members=sorted(members,key=lambda x:queue.index(x[0]))
@@ -513,7 +515,7 @@ def execute(j,action,arg):
                     context=''
                     if co and all(on_topic(topic,a) for a in p['sources'].values()):
                         context='\nDiscussion context (verify against evidence): '+str(p['turns'][-4:])[:1100]
-                    length=min(220,max(50,c['output']//3))
+                    length=min(100 if name==LITE else 220,max(50,c['output']//3))
                     raw=writer(f"Topic: {topic}\nFocus: {section_outline}{context}\nEvidence:\n{excerpts}\n"
                         f"The section you need to write: {section_name}\n"
                         f"Write only this section, about {length} words, without a heading. "

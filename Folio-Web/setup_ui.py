@@ -2,6 +2,7 @@ from pathlib import Path
 import streamlit as st
 from registry import *
 import accounts as desk
+from shared_ai import PROVIDERS,LITE
 S=st.session_state
 
 def credential(name,base=''):
@@ -79,9 +80,9 @@ def shared_enabled():
     return settings.get('enabled') is True and bool(settings.get('openai_api_key'))
 
 def chat_provider():
-    options=[n for n in CHAT if n!='Folio AI']
-    if shared_enabled():options.insert(0,'Folio AI')
-    elif S.cfg_chat=='Folio AI':S.cfg_chat=options[0]
+    options=[n for n in CHAT if n not in PROVIDERS]
+    if shared_enabled():options[:0]=PROVIDERS
+    elif S.cfg_chat in PROVIDERS:S.cfg_chat=options[0]
     if 'Gemini' not in CHAT:
         options.insert(3,GEMINI_WORKSPACE)
     provider=st.selectbox('Chat provider',options,key='cfg_chat',
@@ -141,12 +142,17 @@ def setup(help_page=False,summary=None,search_only=False):
                 picked=st.selectbox('Local model list',S['found'+name])
                 if st.button('Use selected model'):S['cfg_model'+name]=picked
         c['model']=model
-        if name=='Folio AI':
+        if name in PROVIDERS:
             keys[name]='server-managed'
             st.info('Shared GPT-5.4 nano · No personal API key needed. Prompts, excerpts and discussion text go to OpenAI. Avoid sensitive information.')
-            st.caption('Each Google account gets 3 research jobs and 15 discussion turns daily, resetting at midnight in Singapore. Chat tests count as one turn. Starts, retries and failed jobs count. Shared capacity is limited.')
+            limits=desk.allowance(name)
+            st.caption(f"{name} · {limits['research']} research jobs and {limits['discussion']} discussion turns daily. Resets at midnight Singapore time. Tests use one turn. Retries and failed jobs count.")
+            if name==LITE:
+                st.caption('Short sections · one round per perspective · first two specialists only. Lite has its own daily allowance and shares the site budget.')
+            else:
+                st.caption('Reached your daily limit? Choose Folio Lite above for a separate allowance within the shared site budget.')
             if st.button('Check my remaining allowance'):
-                desk.show_allowance()
+                desk.show_allowance(name)
         elif name not in LOCAL:keys[name]=credential(name,base+(c['model'].split('/')[0] if name=='Manual LiteLLM' else ''))
         c['roles']={}
         emb=c['embed']='Local lexical'
@@ -205,11 +211,11 @@ def setup(help_page=False,summary=None,search_only=False):
                            key='approve_'+service,help='Folio cannot verify your balance. Paid accounts may incur charges. Keep billing disabled if you want to avoid charges.'):
                 c['credit_services'].append(service)
     model_display='Search only · no AI model needed' if search_only else name+' / '+c['model'].partition('/')[2]
-    if name=='Folio AI' and not search_only:model_display='Folio AI · up to $0.10 shared per job'
+    if name in PROVIDERS and not search_only:model_display=name+(' · up to $0.05 shared per job' if name==LITE else ' · up to $0.10 shared per job')
     (summary if summary is not None else st).caption(f"{model_display}  ·  {' → '.join(order(c))}  ·  {c['calls']} calls  ·  {c['tokens']:,} tokens  ·  "+('Free-only' if c['free'] else f"USD {c['budget']:.2f} estimated cap"))
     try:
         check(c,keys,'Search' if search_only else 'Run')
-        if not c['free'] and not c['unknown'] and ((not c['rate'] and not search_only and (name not in LOCAL+['Folio AI']+c['credit_services'] or emb=='OpenAI')) or (not c['searchrate'] and any(s not in FREE+c['credit_services'] for s in order(c)))):
+        if not c['free'] and not c['unknown'] and ((not c['rate'] and not search_only and (name not in LOCAL+list(PROVIDERS)+c['credit_services'] or emb=='OpenAI')) or (not c['searchrate'] and any(s not in FREE+c['credit_services'] for s in order(c)))):
             st.warning('Set estimated prices under Advanced settings before using paid routes, or explicitly allow unpriced calls.')
     except Stop as e:st.warning(str(e))
     with st.expander('Test connections · API calls may be billable',expanded=help_page):

@@ -6,25 +6,46 @@ from google.cloud import firestore
 from registry import Stop
 
 NAME='Folio AI'
+LITE='Folio Lite'
+PROVIDERS=(NAME,LITE)
+LITE_LIMITS={'research':2,'discussion':5}
+LITE_CENTS=5
 MODEL='gpt-5.4-nano'
 DAY=timezone(timedelta(hours=8))
 LIMITS={'research':3,'discussion':15}
 
-def plan(action,arg):
+def daily_limits(name,settings,email):
+    if name==LITE:return LITE_LIMITS
+    owner=settings.get('owner_email')
+    if not isinstance(owner,str) or not owner.strip() or owner.strip().casefold()!=email.strip().casefold():
+        return LIMITS
+    result={}
+    for kind,default in [('research',10),('discussion',40)]:
+        value=settings.get('owner_'+kind,default)
+        result[kind]=value if type(value)==int and value>=LIMITS[kind] else default
+    return result
+
+def lite_config(c):
+    return dict(c,depth=1,k=min(c['k'],3),output=min(c['output'],512),
+                style=c['style']+' Keep sections concise, at most 100 words each.')
+
+def plan(action,arg,name=NAME):
     if action in ('Search','Embeddings'):return None
+    cents=LITE_CENTS if name==LITE else 10
     if action=='Chat':return 'discussion',1,1
     if action in ('Next','Panel','Ask','Auto'):
         count=int(arg) if action=='Auto' else 1
         if not 1<=count<=8:raise Stop('Invalid number of turns.')
-        return 'discussion',count,10
-    return 'research',1,10
+        return 'discussion',count,cents
+    return 'research',1,cents
 
-def allocate(person,site,day,job,cap):
+def allocate(person,site,day,job,cap,limits=LIMITS):
     kind,count,cents=job
     today=day.isoformat()
     user=dict(person) if person.get('day')==today else {'day':today}
-    if user.get(kind,0)+count>LIMITS[kind]:
-        raise Stop(f'Daily Folio AI {kind} limit reached. Try fewer turns, use a personal key or wait until midnight Singapore time.')
+    if user.get(kind,0)+count>limits[kind]:
+        name,other=(LITE,NAME) if limits==LITE_LIMITS else (NAME,LITE)
+        raise Stop(f'Daily {name} {kind} limit exceeded. Check {other} in Research settings → Chat provider or wait until midnight Singapore time.')
     first=(day-timedelta(days=30)).isoformat()
     ledger={k:v for k,v in site.get('days',{}).items() if k>=first}
     if sum(ledger.values())+cents>cap:
@@ -34,18 +55,19 @@ def allocate(person,site,day,job,cap):
     return user,{'days':ledger}
 
 @firestore.transactional
-def reserve(transaction,account,site,job,cap):
+def reserve(transaction,account,site,job,cap,limits=LIMITS):
     person=account.get(transaction=transaction).to_dict() or {}
     total=site.get(transaction=transaction).to_dict() or {}
-    user,ledger=allocate(person,total,datetime.now(DAY).date(),job,cap)
+    user,ledger=allocate(person,total,datetime.now(DAY).date(),job,cap,limits)
     transaction.set(account,user)
     transaction.set(site,ledger)
 
-def authorize(owner,c,keys,action,arg,settings):
+def authorize(owner,c,keys,action,arg,settings,email=''):
     # Never place the secret in the UI configuration, project, or a widget.
-    clean={n:v for n,v in keys.items() if n!=NAME}
-    if c['chat']!=NAME:return clean
-    job=plan(action,arg)
+    clean={n:v for n,v in keys.items() if n not in PROVIDERS}
+    name=c['chat']
+    if name not in PROVIDERS:return clean
+    job=plan(action,arg,name)
     if not job:return clean
     secret=settings.get('openai_api_key','').strip()
     if not secret.startswith('sk-') or settings.get('enabled') is not True:
@@ -53,15 +75,17 @@ def authorize(owner,c,keys,action,arg,settings):
     cap=settings.get('budget_usd',40)
     if type(cap)!=int or not 1<=cap<=40:raise Stop('Set budget_usd to a whole number from 1 to 40.')
     try:
-        reserve(owner.db.transaction(),owner.account.collection('limits').document('shared'),
-                owner.db.collection('folioLimits').document('shared'),job,cap*100)
+        reserve(owner.db.transaction(),owner.account.collection('limits').document('lite' if name==LITE else 'shared'),
+                owner.db.collection('folioLimits').document('shared'),job,cap*100,daily_limits(name,settings,email))
     except Stop:raise
     except Exception:
         raise Stop('Cannot verify Folio AI allowance. No model request was sent.') from None
-    clean[NAME]=secret
+    clean[name]=secret
     return clean
 
 def complete(j,messages,limit,test):
+    name=j.c['chat']
+    cents=plan('Chat' if test else 'Start','',name)[2]
     # Conservative reservations at $0.20/M input and $1.25/M output.
     # Count UTF-8 bytes plus framing as an upper estimate of text tokens.
     if any(not isinstance(m.get('content'),str) for m in messages):
@@ -71,17 +95,17 @@ def complete(j,messages,limit,test):
     charge=size*20+limit*125
     with j.lock:
         total=getattr(j,'shared_charge',0)+charge
-        if total>(1 if test else 10)*1_000_000:
-            j.failure='Folio AI job allowance reached. Try fewer personas or shorter answers.'
+        if total>cents*1_000_000:
+            j.failure=name+' job allowance reached. Try fewer personas or shorter answers.'
             raise Stop(j.failure)
-        j.reserve(NAME,size+limit,free=True)
+        j.reserve(name,size+limit,free=True)
         j.shared_charge=total
-        j.p['usage'][NAME]['estimate']+=charge/100_000_000
+        j.p['usage'][name]['estimate']+=charge/100_000_000
     try:
         with requests.Session() as session:
             session.trust_env=False
             response=session.post('https://api.openai.com/v1/chat/completions',
-                headers={'Authorization':'Bearer '+j.keys[NAME]},timeout=(10,100),
+                headers={'Authorization':'Bearer '+j.keys[name]},timeout=(10,100),
                 allow_redirects=False,json=dict(model=MODEL,messages=messages,store=False,
                     reasoning_effort='none',max_completion_tokens=limit))
         if response.status_code!=200:
@@ -92,7 +116,7 @@ def complete(j,messages,limit,test):
         result=response.json()
         reply=result['choices'][0]['message']['content']
         if not reply:raise Stop('Folio AI returned an empty answer.')
-        with j.lock:j.p['usage'][NAME]['reported']+=result.get('usage',{}).get('total_tokens',0)
+        with j.lock:j.p['usage'][name]['reported']+=result.get('usage',{}).get('total_tokens',0)
         return [reply]
     except Stop as exc:
         j.failure=str(exc)

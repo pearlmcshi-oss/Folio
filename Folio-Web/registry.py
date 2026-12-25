@@ -41,6 +41,7 @@ LOCAL=[]
 CHAT={n:CHAT[n] for n in ('Groq','OpenAI','Claude','Mistral','DeepSeek','OpenRouter')}
 CHAT['DeepSeek']=('openai/deepseek-flash','https://api.deepseek.com')
 CHAT['Folio AI']=('openai/gpt-5.4-nano','https://api.openai.com/v1')
+CHAT['Folio Lite']=CHAT['Folio AI']
 WEB=['DuckDuckGo','Wikipedia','You.com','Tavily','Brave']
 PRESETS={'Groq · free plan (18+)':('Groq',['DuckDuckGo'],'General Web'),
          'Academic':('Groq',['PubMed','Europe PMC'],'Academic'),

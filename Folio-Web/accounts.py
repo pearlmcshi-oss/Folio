@@ -158,17 +158,26 @@ def delete(i):store().delete(i)
 def templates():return (store().account.get().to_dict() or {}).get('templates',[])
 def add_template(t):store().account.set({'templates':firestore.ArrayUnion([t])},merge=True)
 
-def show_allowance():
-    from shared_ai import DAY,LIMITS
+def verified_email():
+    claims=st.user.to_dict()
+    identify(claims)
+    return claims['email']
+
+def allowance(name):
+    from shared_ai import daily_limits
+    return daily_limits(name,st.secrets.get('folio_ai',{}),verified_email())
+
+def show_allowance(name):
+    from shared_ai import DAY,LITE
     from datetime import datetime
     owner=store()
     try:
-        row=owner.account.collection('limits').document('shared').get().to_dict() or {}
+        row=owner.account.collection('limits').document('lite' if name==LITE else 'shared').get().to_dict() or {}
     except Exception:
         st.warning('Unable to check the allowance right now.')
         return
     if row.get('day')!=datetime.now(DAY).date().isoformat():row={}
-    st.write('Remaining today · '+' · '.join(f'{limit-row.get(kind,0)} {kind}' for kind,limit in LIMITS.items()))
+    st.write('Remaining today · '+' · '.join(f'{max(0,limit-row.get(kind,0))} {kind}' for kind,limit in allowance(name).items()))
 
 def launch(p,c,keys,action,arg=''):
     check(c,keys,action if action in ('Search','Chat','Embeddings') else 'Run')
@@ -186,9 +195,14 @@ def launch(p,c,keys,action,arg=''):
         try:run_job(owner,p,job,c,keys,action,arg)
         finally:pool.release()
     try:
-        if c['chat']=='Folio AI':
-            from shared_ai import authorize
-            keys=authorize(owner,c,keys,action,arg,st.secrets.get('folio_ai',{}))
+        from shared_ai import PROVIDERS,LITE,authorize,lite_config
+        if c['chat'] in PROVIDERS:
+            if c['chat']==LITE and action not in ('Search','Embeddings'):
+                c=lite_config(c)
+                if action=='Panel':
+                    roles=[line for line in arg['roles'].splitlines() if line.strip()]
+                    arg=dict(arg,roles='\n'.join(roles[:2]))
+            keys=authorize(owner,c,keys,action,arg,st.secrets.get('folio_ai',{}),verified_email())
         owner.write(p['id'],p,job)
         threading.Thread(target=task,daemon=True).start()
     except Exception:
