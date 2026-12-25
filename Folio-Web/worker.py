@@ -201,6 +201,9 @@ def execute(j,action,arg):
             if self.role=='Interview':
                 system+=' For queries use short keyword phrases with the named subject. For answers cite supported facts first, then identify specific gaps. Avoid speculation.'
             msgs=[dict(role='system',content=system)]+(messages or [dict(role='user',content=prompt)])
+            if name=='Folio AI':
+                from shared_ai import complete
+                return complete(j,msgs,limit,action=='Chat')
             j.reserve(name,len(json.dumps(msgs,ensure_ascii=False).encode())+limit+128,name in LOCAL)
             try:
                 params=dict(api_key=j.keys.get(name) or 'local',timeout=360 if name in LOCAL else 100,num_retries=0,max_tokens=limit,cache=False)

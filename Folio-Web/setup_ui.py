@@ -73,8 +73,15 @@ def select_chat_provider(previous):
     if S.show_gemini_workspace:
         S.cfg_chat=previous
 
+def shared_enabled():
+    try:settings=st.secrets.get('folio_ai',{})
+    except FileNotFoundError:return False
+    return settings.get('enabled') is True and bool(settings.get('openai_api_key'))
+
 def chat_provider():
-    options=list(CHAT)
+    options=[n for n in CHAT if n!='Folio AI']
+    if shared_enabled():options.insert(0,'Folio AI')
+    elif S.cfg_chat=='Folio AI':S.cfg_chat=options[0]
     if 'Gemini' not in CHAT:
         options.insert(3,GEMINI_WORKSPACE)
     provider=st.selectbox('Chat provider',options,key='cfg_chat',
@@ -93,7 +100,9 @@ def chat_provider():
     return provider
 
 def setup(help_page=False,summary=None,search_only=False):
-    if 'cfg_chat' not in S:preset(next(iter(PRESETS)))
+    if 'cfg_chat' not in S:
+        preset(next(iter(PRESETS)))
+        if shared_enabled():S.cfg_chat='Folio AI'
     c={}
     keys={}
     def inp(k,label,value=''):return st.text_input(label,value,key='cfg_'+k)
@@ -132,11 +141,17 @@ def setup(help_page=False,summary=None,search_only=False):
                 picked=st.selectbox('Local model list',S['found'+name])
                 if st.button('Use selected model'):S['cfg_model'+name]=picked
         c['model']=model
-        if name not in LOCAL:keys[name]=credential(name,base+(c['model'].split('/')[0] if name=='Manual LiteLLM' else ''))
+        if name=='Folio AI':
+            keys[name]='server-managed'
+            st.info('Shared GPT-5.4 nano · No personal API key needed. Prompts, excerpts and discussion text go to OpenAI. Avoid sensitive information.')
+            st.caption('Each Google account gets 3 research jobs and 15 discussion turns daily, resetting at midnight in Singapore. Chat tests count as one turn. Starts, retries and failed jobs count. Shared capacity is limited.')
+            if st.button('Check my remaining allowance'):
+                desk.show_allowance()
+        elif name not in LOCAL:keys[name]=credential(name,base+(c['model'].split('/')[0] if name=='Manual LiteLLM' else ''))
         c['roles']={}
         emb=c['embed']='Local lexical'
         c['emodel']=''
-        st.caption('Each person uses their own provider key. Find sources works without an AI key.')
+        st.caption('Other providers require your own API key. Find sources works without an AI key.')
         c['mode']=st.selectbox('Search plan',['General Web','Wikipedia Focus','Academic','Hybrid','Custom Domains'],key='cfg_mode')
         c['public_fallbacks']=c['mode']=='General Web' and st.checkbox('Include public research databases in web search',value=True,key='cfg_public_fallbacks',help='Try keyless OpenAlex, Europe PMC and Crossref when earlier sources fail. These services receive search keywords. Access may be rate limited.')
         c['sources']=st.multiselect('Ordered sources · selecting an authenticated service opts into its calls',WEB+ACADEMIC,key='cfg_sources')
@@ -190,10 +205,11 @@ def setup(help_page=False,summary=None,search_only=False):
                            key='approve_'+service,help='Folio cannot verify your balance. Paid accounts may incur charges. Keep billing disabled if you want to avoid charges.'):
                 c['credit_services'].append(service)
     model_display='Search only · no AI model needed' if search_only else name+' / '+c['model'].partition('/')[2]
+    if name=='Folio AI' and not search_only:model_display='Folio AI · up to $0.10 shared per job'
     (summary if summary is not None else st).caption(f"{model_display}  ·  {' → '.join(order(c))}  ·  {c['calls']} calls  ·  {c['tokens']:,} tokens  ·  "+('Free-only' if c['free'] else f"USD {c['budget']:.2f} estimated cap"))
     try:
         check(c,keys,'Search' if search_only else 'Run')
-        if not c['free'] and not c['unknown'] and ((not c['rate'] and not search_only and (name not in LOCAL+c['credit_services'] or emb=='OpenAI')) or (not c['searchrate'] and any(s not in FREE+c['credit_services'] for s in order(c)))):
+        if not c['free'] and not c['unknown'] and ((not c['rate'] and not search_only and (name not in LOCAL+['Folio AI']+c['credit_services'] or emb=='OpenAI')) or (not c['searchrate'] and any(s not in FREE+c['credit_services'] for s in order(c)))):
             st.warning('Set estimated prices under Advanced settings before using paid routes, or explicitly allow unpriced calls.')
     except Stop as e:st.warning(str(e))
     with st.expander('Test connections · API calls may be billable',expanded=help_page):

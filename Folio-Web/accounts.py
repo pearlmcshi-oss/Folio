@@ -158,6 +158,18 @@ def delete(i):store().delete(i)
 def templates():return (store().account.get().to_dict() or {}).get('templates',[])
 def add_template(t):store().account.set({'templates':firestore.ArrayUnion([t])},merge=True)
 
+def show_allowance():
+    from shared_ai import DAY,LIMITS
+    from datetime import datetime
+    owner=store()
+    try:
+        row=owner.account.collection('limits').document('shared').get().to_dict() or {}
+    except Exception:
+        st.warning('Unable to check the allowance right now.')
+        return
+    if row.get('day')!=datetime.now(DAY).date().isoformat():row={}
+    st.write('Remaining today · '+' · '.join(f'{limit-row.get(kind,0)} {kind}' for kind,limit in LIMITS.items()))
+
 def launch(p,c,keys,action,arg=''):
     check(c,keys,action if action in ('Search','Chat','Embeddings') else 'Run')
     if (c['chat'] not in CHAT or (c['model'],c['base'])!=CHAT[c['chat']] or c['roles']
@@ -174,6 +186,9 @@ def launch(p,c,keys,action,arg=''):
         try:run_job(owner,p,job,c,keys,action,arg)
         finally:pool.release()
     try:
+        if c['chat']=='Folio AI':
+            from shared_ai import authorize
+            keys=authorize(owner,c,keys,action,arg,st.secrets.get('folio_ai',{}))
         owner.write(p['id'],p,job)
         threading.Thread(target=task,daemon=True).start()
     except Exception:
