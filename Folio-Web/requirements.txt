@@ -6,7 +6,7 @@ trafilatura
 qdrant-client
 langchain-qdrant
 diskcache
-streamlit==1.49.1
+streamlit==1.69.0
 litellm==1.53.1
 dspy-ai==2.4.9
 ddgs==9.16.1
