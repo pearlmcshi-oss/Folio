@@ -1,0 +1,203 @@
+"""Co-STORM panel selection and grounded discussion turns."""
+import re
+from difflib import SequenceMatcher
+from concurrent.futures import ThreadPoolExecutor,as_completed
+from registry import Stop,LOCAL
+from search import content_terms,keywords,location_focus,focused_query,on_topic
+from desk import declined
+
+MAX_PERSONAS=5
+DEFAULT_ROLES=[
+    ('Practitioner','Explain implementation, constraints and lessons from real-world practice.'),
+    ('Academic','Compare study designs, findings and the strength of the evidence.'),
+    ('Skeptic','Challenge assumptions, look for counterexamples and identify missing evidence.'),
+    ('Economist','Examine costs, incentives, trade-offs and who gains or loses.'),
+    ('Historian','Trace changes over time and compare historical precedents.')]
+
+def choices(topic,existing=()):
+    pairs=list(existing)+topic_roles(topic)
+    for pattern,name,focus in [
+        (r'wetland|climate|ecolog|flood|environment|forest','Ecologist','Examine ecosystems, biodiversity and environmental impacts.'),
+        (r'wetland|water|river|flood|coast','Hydrologist','Assess water flow, storage and flood risks.'),
+        (r'war\b|battl|military|defen[cs]e|security','Military historian','Compare strategic decisions, logistics and historical records.'),
+        (r'geopolitic|security|diploma|trade|singapore','Foreign policy analyst','Assess alliances, diplomacy and regional relationships.'),
+        (r'econom|trade|market|business|inflation','Trade policy analyst','Examine policy choices and the evidence on trade flows.'),
+        (r'health|disease|medic|hospital|vaccine','Public health researcher','Compare health outcomes, risks and access to care.'),
+        (r'\bai\b|machine learning|artificial intelligence|software|comput','Computer scientist','Explain the technology, benchmarks and technical limitations.'),
+        (r'film|actor|actress|cinema|sweeney|celebrity','Film critic','Consider performances, creative choices and critical reception.'),
+        (r'education|school|student|teach','Educator','Compare teaching methods and learning outcomes.'),
+        (r'energy|solar|electric|battery','Energy engineer','Assess efficiency, infrastructure and practical deployment.'),
+        (r'law|legal|rights|privacy','Legal scholar','Distinguish legal precedent from competing policy interpretations.')]:
+        if re.search(pattern,topic,re.I):pairs.append((name,focus))
+    return list({name:focus for name,focus in pairs+DEFAULT_ROLES}.items())
+
+def topic_roles(topic):
+    t=topic.casefold()
+    if re.search(r'\b(security|defen[cs]e|naval|geopolitics|military)\b',t) and re.search(r'\b(trade|open|econom\w*|maritime|port|straits?|shipping)\b',t):
+        title='Singaporean maritime economist and trade policy analyst' if location_focus(topic) else 'Economist and trade policy analyst'
+        return [(title,'Assess trade flows, economic costs and incentives for businesses.'),
+                ('Regional security and defense analyst','Examine diplomatic risks, resilience and unintended consequences.')]
+    if re.search(r'\b(advertising|advertisements?|celebrity|posing|body image|marketing)\b',t):
+        return [('Advertising and media analyst','Examine the commercial message, audience and creative decisions.'),
+                ('Media ethicist','Explore consent, representation and the boundaries of criticism.')]
+    return []
+
+def roles(topic,experts):
+    pairs=topic_roles(topic)
+    if not pairs:
+        pairs=[(a['role_name'],a['role_description']) for a in experts]
+    pairs+=[('Research analyst','Explain the strongest available evidence and its limitations.'),
+            ('Critical reviewer','Test the main assumption and present a competing interpretation.')]
+    result=[]
+    for name,focus in pairs:
+        name=name.strip(' *[]')
+        if not name or len(name)>90 or name.casefold() in {'moderator','guest','you','ai respondent'}:continue
+        if name.casefold() in {n.casefold() for n,_ in result}:continue
+        result.append((name,focus.replace(':',' —')[:250]))
+        if len(result)==2:break
+    return result
+
+def roster(p):
+    return (p.get('panel') or roles(p['topic'],p.get('state',{}).get('experts',[])))[:MAX_PERSONAS]
+
+def parse_roles(text,defaults):
+    names=[s.strip() for s in text.splitlines() if s.strip()]
+    seen={'guest','moderator','user','you','ai respondent','ai · moderator'}
+    if not 1<=len(names)<=MAX_PERSONAS:raise Stop('Choose one to five personas.')
+    result=[]
+    for name in names:
+        if name.casefold() in seen or ':' in name or len(name)>90:
+            raise Stop('Use different role titles of up to 90 characters. Moderator and You are reserved. Leave out colons.')
+        seen.add(name.casefold())
+        result.append((name,dict(defaults).get(name,'Apply your specialty and explain what the other speakers may have missed.').replace(':',' —')))
+    return result
+
+def clean_reply(text,rows,known_titles=()):
+    """Keep a copied excerpt once and never attribute a different speaker's source to it."""
+    blocks=[]
+    for block in re.split(r'\n\s*\n',text):
+        block=block.strip()
+        quote=re.match(r'^\[(\d+)\]\s*(.+?)\s+—\s+(.+)',block,re.S)
+        if quote and 0<int(quote[1])<=len(rows):
+            source=rows[int(quote[1])-1]
+            if quote[2]==source['title'] and quote[3].startswith(source['text'][:850]):
+                block=f'[{quote[1]}] '+source['text'][:850]
+            elif quote[2]!=source['title'] and quote[2] in known_titles:
+                continue
+        if block and block not in blocks:blocks.append(block)
+    return '\n\n'.join(blocks)
+
+def run_panel(j,k,runner,rm,model,checkpoint,evidence,arg):
+    p=j.p
+    members=parse_roles(arg['roles'],choices(p['topic'],roster(p)))
+    question=arg['question'].strip()
+    p.setdefault('panel_start',len(p['turns']))
+    if question:
+        runner.step(user_utterance=question)
+    p['panel']=members
+    dm=runner.discourse_manager
+    dm.experts.clear()
+    dm.deserialize_experts([dict(topic=p['topic'],role_name=n,role_description=d) for n,d in members])
+    dm.next_turn_moderator_override=False
+    checkpoint()
+    focus=question or next((t for r,t in reversed(p['turns']) if r in ('You','AI · Moderator')),p['topic'])
+    history=p['turns']
+    if any(not on_topic(p['topic'],a) for a in p['sources'].values()):
+        # Do not carry unrelated legacy warm-up material into a new panel.
+        start=p['panel_start']
+        history=history[start:]
+    context='\n'.join(f"{r}: {re.sub(r'\[\d+\]', '', t)[:450]}" for r,t in history[-5:])
+    query=' '.join(dict.fromkeys((keywords(p['topic'])[:5]+keywords(focus)[:7])))
+    query=focused_query(p['topic'],query)
+    if location_focus(p['topic']):
+        words=keywords(focus)
+        query='Singapore '+' '.join([w for w in words if w in ('trade','security','maritime','transport','shipping','port','strait','malacca','economy')][:4] or ['trade','security'])
+    if query and len(evidence())<j.c['limit']:rm(query)
+    pool=list(evidence().values())
+    if not pool:raise Stop('No matching sources for the panel. Check search settings before continuing.')
+    local=j.c['chat'] in LOCAL
+    answers=[]
+
+    def respond(index,prior):
+        role,focus_area=members[index]
+        angle=content_terms(role+' '+focus_area)
+        asked=content_terms(focus)
+        for fields,terms in [
+            ('economist|budget|trade|financ','cost budget funding expense trade price business economy investment'),
+            ('security|defen[cs]e','defense defence security risk stability resilience'),
+            ('hydrolog|ecolog','water flood flooding retention marsh habitat'),
+            ('ethic','ethics consent privacy representation')]:
+            if re.search(fields,role,re.I):angle.update(content_terms(terms))
+        def rank(a):
+            terms=content_terms(a['title']+' '+a['text'])
+            return len(asked & terms)+3*len(angle & terms)
+        rows=sorted(pool,key=rank,reverse=True)[:j.c['k']]
+        if local and rows:rows=rows[:1]
+        refs='\n'.join(f"[{i}] {a['title']} — {a['text'][:850]}" for i,a in enumerate(rows,1))
+        task=('Give your strongest explanation and an example.' if index==0 else
+              'Examine a trade-off, objection or limitation from your specialty.' if index==1 else
+              'Explain a distinct consequence for an affected group.' if index==2 else
+              'Propose a way to distinguish competing explanations.')
+        prompt=(f'You are the {role}. {focus_area} {task}\nTopic: {p["topic"]}\n'
+                f'Conversation for context only:\n{context}\n{prior}\nQuestion: {focus}\nSources:\n{refs}\n'
+                'Reply to the question in your own voice in 2–4 sentences. Build on or challenge an earlier point when available. '
+                'Use only the numbered evidence above for factual claims. Start with the supporting source number such as [1]. '
+                'If there is no support, ask a specific clarifying question. No role label or headings.')
+        if local:
+            prompt=(f'You are the {role}. {focus_area}\nTopic: {p["topic"]}\nQuestion: {focus}\n'
+                    f'Earlier points: {prior[:350] or "Opening speaker"}\nEvidence: {refs}\n'
+                    f'As the {role}, answer only the part within your expertise. Give one concrete finding and one limitation. '
+                    'Write 2 sentences, beginning with [1]. Do not mention the source title or other roles. '
+                    'If the evidence cannot answer your part, ask a precise question instead.')
+        j.guard()
+        reply=model('Roundtable')(prompt)[0].strip()
+        reply=re.sub(r'\[(\d+)\]',lambda m:m[0] if len(m[1])<5 and 1<=int(m[1])<=len(rows) else '',reply)
+        if local and '[1]' not in reply and not reply.endswith('?'):
+            j.event(role+' · checking the source')
+            reply=model('Roundtable')(f'Act as a {role}. Question: {focus}\nSource [1]: {rows[0]["text"][:650]}\n'
+                'Write a single sentence using only the relevant source, starting with [1]. Otherwise ask a question.')[0].strip()
+            reply=re.sub(r'\[(?!1\])\d+\]','',reply)
+        return role,clean_reply(reply,rows,{a['title'] for a in pool}),rows
+
+    def publish(result):
+        role,reply,rows=result
+        refs={int(i) for i in re.findall(r'\[(\d+)\]',reply)}
+        normalized=lambda s:re.sub(r'\[\d+\]|\W+','',s.casefold())
+        if not reply or declined(reply) or any(normalized(reply)==normalized(v) or (len(reply)>120 and SequenceMatcher(None,reply.split(),v.split(),autojunk=False).ratio()>.85) for _,v in answers):
+            j.event(role+' · no distinct contribution')
+            return
+        if not refs and not reply.endswith('?'):
+            j.event(role+' · skipped uncited reply')
+            return
+        info=[k.Information(url=a['url'],title=a['title'],description=a['kind'],snippets=[a['text'][:850]],
+              meta=dict(question=focus,query=query)) for a in rows]
+        turn=k.ConversationTurn(role=role,raw_utterance=reply,utterance_type='Potential Answer' if refs else 'Information Request',
+            queries=[query],raw_retrieved_info=info,cited_info={i:info[i-1] for i in sorted(refs)},claim_to_make=focus)
+        if refs:runner.knowledge_base.update_from_conv_turn(conv_turn=turn,allow_create_new_node=True)
+        runner.conversation_history.append(turn)
+        answers.append((role,re.sub(r'\[\d+\]','',reply)))
+        checkpoint()
+
+    if local:
+        for i,(role,_) in enumerate(members):
+            j.event(role+' · preparing reply')
+            publish(respond(i,'\n'.join(f'{n}: {v}' for n,v in answers)))
+    else:
+        j.event('Panel responding · '+', '.join(n for n,_ in members))
+        with ThreadPoolExecutor(max_workers=len(members)) as executor:
+            pending=[executor.submit(respond,i,'') for i in range(len(members))]
+            for future in as_completed(pending):publish(future.result())
+    if not answers:raise Stop('No specialist returned a distinct cited reply or question. Try a narrower question or another model.')
+    j.event('Moderator · comparing perspectives')
+    exchange='\n'.join(f'{n}: {v}' for n,v in answers)
+    follow=model('Questions')(f'You moderate this discussion about {p["topic"]}.\nQuestion: {focus}\n{exchange}\n'
+        'Ask one short follow-up question comparing the speakers’ points or probing an unresolved assumption. '
+        'Return only a question, without claims, speaker labels or citations.')[0].strip()
+    follow=re.sub(r'\[\d+\]|^Moderator:\s*','',follow,flags=re.I)
+    if len(answers)>=2 and len(content_terms(follow)-content_terms(focus))<2:
+        follow=f'Where do the priorities of the {answers[0][0]} and the {answers[1][0]} conflict, and what evidence could settle that disagreement?'
+    if '?' not in follow or declined(follow):
+        follow='What evidence would help resolve the uncertainty raised by '+answers[0][0]+'?'
+    runner.conversation_history.append(k.ConversationTurn(role='Moderator',raw_utterance=follow.split('?')[0]+'?',utterance_type='Information Request'))
+    checkpoint()
+    return f'Panel complete · {len(answers)} of {len(members)} specialists responded · moderator follow-up'

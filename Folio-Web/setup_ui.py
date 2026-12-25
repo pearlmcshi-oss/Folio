@@ -1,0 +1,160 @@
+from pathlib import Path
+import streamlit as st
+from registry import *
+import accounts as desk
+S=st.session_state
+
+def credential(name,base=''):
+    if name=='Gemini':
+        st.info('Google requires users to be 18+ and prohibits Gemini API use in apps likely to reach minors. Eligible adults can create a personal key in [Google AI Studio](https://aistudio.google.com/apikey). Check [terms](https://ai.google.dev/gemini-api/terms) and [free tier limits](https://ai.google.dev/gemini-api/docs/pricing).')
+    elif name=='Groq':
+        st.caption('For users 18+ only. Check your [Groq free plan limits](https://console.groq.com/docs/rate-limits), then [create a personal API key](https://console.groq.com/keys). A full article can use many requests.')
+    elif name=='You.com':
+        st.caption('Optional for eligible adults. [Create a You.com search key](https://you.com/platform) and check [credit expiry and billing](https://you.com/docs/administration/billing). Remove You.com from Ordered sources to skip it.')
+    tag=scope(name,base)
+    k='cfg_secret'+tag
+    def clear_approval():
+        S.pop('approve_'+name,None)
+    val=st.text_input(name+' API key',type='password',key=k,on_change=clear_approval)
+    return val
+def guide():
+    st.subheader('Connect a service')
+    st.write('Open the console, sign up and choose a project or workspace. Check API billing and region access. Create a restricted API key and copy it into the matching masked field. Test that component. Chat subscriptions may exclude API access.')
+    st.write('API keys stay in this session and are sent to the server to run your requests. Only enter keys if you trust the host.')
+    st.caption('Link review attempted 25 Dec 2026. Some consoles require login or were inaccessible. Confirm quota, expiry and model availability before use.')
+    for row in Path('services.txt').read_text().splitlines():
+        n,*links=row.split()
+        st.markdown('**'+n.replace('_',' ')+'**  '+' · '.join(f'[{label}](https://{url})' for label,url in zip(['Console / keys','Rates','Docs'],links) if url!='-'))
+    st.caption('Compatible and custom services use your chosen operator’s console and rates. Retired Microsoft Bing Search has no preset. For a supported replacement use Custom.')
+def preset(label):
+    name,sources,mode=PRESETS[label]
+    S.cfg_chat=name
+    S.cfg_sources=sources
+    S.cfg_mode=mode
+    S.cfg_multi=mode=='Academic'
+    S.cfg_free=name in LOCAL
+    S.cfg_embed=name if name in LOCAL_SERVERS else 'Local lexical'
+    S.cfg_strict=True
+    S.cfg_unknown=False
+    for k in list(S):
+        if k.startswith(('cfg_model','cfg_role','cfg_base','cfg_emodel')):del S[k]
+
+def setup(help_page=False,summary=None,search_only=False):
+    if 'cfg_chat' not in S:preset(next(iter(PRESETS)))
+    c={}
+    keys={}
+    def inp(k,label,value=''):return st.text_input(label,value,key='cfg_'+k)
+    with st.expander('Setup · Get started without paid APIs',expanded=help_page or not S.get('configured')):
+        st.caption('DuckDuckGo needs no key. If it is blocked, Folio tries other sources. For optional You.com search, select General Web and add You.com under Ordered sources.')
+        st.caption('Use only your own keys on a trusted server. Google sign-in does not grant API credits. Check age requirements and billing before connecting a provider.')
+        cols=st.columns(2)
+        for idx,label in enumerate(PRESETS):
+            cols[idx%2].button(label,on_click=preset,args=(label,),use_container_width=True)
+        if S.get('notice'):st.info(S.pop('notice'))
+        c['free']=st.toggle('Keyless search only · block paid services and AI calls',key='cfg_free')
+        name=c['chat']=st.selectbox('Chat provider',list(CHAT),key='cfg_chat')
+        if name==PERSONAL:
+            st.info('This PC runs Qwen 1.5B locally during research. Web searches still leave the device. The portable model is separate from the app.')
+        elif name in LOCAL_SERVERS:
+            st.info('Install Ollama and run ollama pull qwen2.5:7b and ollama pull nomic-embed-text, or load chat and embedding models in LM Studio and start its local server. Allow several GB of storage and RAM. Use downloaded models only. Web queries leave this device.')
+        else:st.warning('Check pricing and model availability. Allowances and promotional credits depend on your account. Eligibility is unverified.')
+        model,base=CHAT[name]
+        if name in ['Compatible','Manual LiteLLM']:base=inp('base'+name,'HTTPS API base (no secrets)')
+        c['base']=base
+        if name in LOCAL_SERVERS:
+            if st.button('Discover local chat models'):
+                import requests
+                try:
+                    with requests.Session() as session:
+                        session.trust_env=False
+                        response=session.get(base+'/models',timeout=4,allow_redirects=False)
+                        response.raise_for_status()
+                        S['found'+name]=['openai/'+a['id'] for a in response.json()['data'] if 'cloud' not in a['id'].lower()]
+                except Exception:st.error('Cannot list models. Start the local server and load a model.')
+            if S.get('found'+name):
+                picked=st.selectbox('Local model list',S['found'+name])
+                if st.button('Use selected model'):S['cfg_model'+name]=picked
+        c['model']=model
+        if name not in LOCAL:keys[name]=credential(name,base+(c['model'].split('/')[0] if name=='Manual LiteLLM' else ''))
+        c['roles']={}
+        emb=c['embed']='Local lexical'
+        c['emodel']=''
+        st.caption('Each person uses their own provider key. Find sources works without an AI key.')
+        c['mode']=st.selectbox('Search plan',['General Web','Wikipedia Focus','Academic','Hybrid','Custom Domains'],key='cfg_mode')
+        c['public_fallbacks']=c['mode']=='General Web' and st.checkbox('Include public research databases in web search',value=True,key='cfg_public_fallbacks',help='Try keyless OpenAlex, Europe PMC and Crossref when earlier sources fail. These services receive search keywords. Access may be rate limited.')
+        c['sources']=st.multiselect('Ordered sources · selecting an authenticated service opts into its calls',WEB+ACADEMIC,key='cfg_sources')
+        c['strict']=st.checkbox('Strict academic only (Academic plan)',key='cfg_strict')
+        c['multi']=st.checkbox('Search all in order, even after success',key='cfg_multi')
+        st.caption(' → '.join(order(c))+' · DuckDuckGo is unofficial and may throttle. Wikipedia is background only.')
+        c['wiki']=inp('wiki','Wikipedia language','en')
+        c['email']=inp('email','Contact email for search API identification')
+        c['auth']='None'
+        for s in order(c):
+            if s=='Z-Library':
+                c['zlibrary']=inp('zlibrary','Z-Library public catalog URL')
+                st.caption('Experimental · use a trusted HTTPS catalog homepage. Queries go to this site. Only public book descriptions can support a draft. No login or file downloads.')
+            elif s=='Custom':
+                c['endpoint']=inp('endpoint','Public HTTPS JSON endpoint')
+                c['param']=inp('q','Query parameter','q')
+                c['auth']=st.selectbox('Authentication',['None','Header','Bearer','Query'],key='cfg_auth')
+                c['header']=inp('header','Header or parameter','X-API-Key')
+                c['fields']=inp('fields','List, title, URL, excerpt, date paths','webPages.value,name,url,snippet,datePublished')
+                if c['auth']!='None':keys[s]=credential(s,c['endpoint'])
+            elif s=='SearXNG':c['searx']=inp('searx','Public HTTPS SearXNG /search URL')
+            elif s not in FREE or s=='PubMed':
+                if s=='PubMed':st.caption('Optional NCBI key')
+                keys[s]=credential(s)
+        st.caption('Chat receives prompts, evidence and conversation. Embedding servers receive queries and excerpts. Search receives queries and the contact email. Trust the endpoint before sending data.')
+        if st.button('Use these settings'):
+            S.configured=True
+            st.rerun()
+    with st.expander('Advanced settings · writing, filters and spending'):
+        c['instructions']=st.text_area('Research instructions',key='cfg_inst')
+        fields=[inp(label,label,default) for label,default in [('Audience','General reader'),('Style','Neutral'),('Language','English'),('Article length','About 1200 words'),('Citation style','Numbered inline [1]')]]
+        c['style']=' · '.join(fields)+' · Keep [n] citation IDs.'
+        c['review']=S.get('cfg_review',False)
+        c['domains']=inp('domains','Allowed domains · comma separated')
+        left,right=st.columns(2)
+        c['start']=left.text_input('From · YYYY-MM-DD',key='cfg_start')
+        c['end']=right.text_input('Through · YYYY-MM-DD',key='cfg_end')
+        for i,(key,label,low,high,val) in enumerate([('depth','Rounds per perspective',1,5,1),('limit','Maximum sources',1,30,24),('k','Results per search',1,8,3),('turns','Auto-run ceiling',1,8,3),('calls','Requests per job',1,100,80),('tokens','Token reservation per job',100,5000000,400000),('output','Maximum generated tokens per call',128,2048,512 if name==PERSONAL else 1400),('budget','Estimated USD ceiling',0.,1000.,5.),('rate','USD per million tokens (upper estimate)',0.,500.,0.),('searchrate','USD per paid search request',0.,10.,0.)]):
+            c[key]=[left,right][i%2].number_input(label,low,high,val,key='cfg_'+key,**({'format':'%.4f'} if isinstance(val,float) else {}))
+        c['unknown']=st.checkbox('Allow unpriced calls outside dollar ceiling',key='cfg_unknown')
+        st.caption('Zero rates mean unknown for paid routes. Reservations use input bytes plus output limit. Estimates are separate from provider billing.')
+    c['credit_services']=[]
+    if not c['free'] and not c['unknown']:
+        for service,rate in [('Gemini',c['rate']),('Groq',c['rate']),('You.com',c['searchrate'])]:
+            if rate or not keys.get(service):continue
+            plan='remaining trial credits' if service=='You.com' else 'free plan'
+            if st.checkbox(f'I checked my {service} {plan} and allow unpriced {service} requests outside the dollar cap',
+                           key='approve_'+service,help='Folio cannot verify your balance. Paid accounts may incur charges. Keep billing disabled if you want to avoid charges.'):
+                c['credit_services'].append(service)
+    model_display='Search only · no AI model needed' if search_only else name+' / '+c['model'].partition('/')[2]
+    (summary if summary is not None else st).caption(f"{model_display}  ·  {' → '.join(order(c))}  ·  {c['calls']} calls  ·  {c['tokens']:,} tokens  ·  "+('Free-only' if c['free'] else f"USD {c['budget']:.2f} estimated cap"))
+    try:
+        check(c,keys,'Search' if search_only else 'Run')
+        if not c['free'] and not c['unknown'] and ((not c['rate'] and not search_only and (name not in LOCAL+c['credit_services'] or emb=='OpenAI')) or (not c['searchrate'] and any(s not in FREE+c['credit_services'] for s in order(c)))):
+            st.warning('Set estimated prices under Advanced settings before using paid routes, or explicitly allow unpriced calls.')
+    except Stop as e:st.warning(str(e))
+    with st.expander('Test connections · API calls may be billable',expanded=help_page):
+        st.caption('Tests send a short chat request, embed “research”, or search for “wetlands” with configured fallback. Search can make several calls.')
+        for col,a in zip(st.columns(3),['Chat','Embeddings','Search']):
+            if col.button('Test '+a):
+                try:
+                    check(c,keys,a)
+                    p=desk.new('wetlands')
+                    p['test']=True
+                    desk.save(p)
+                    desk.launch(p,c,keys,a)
+                    S.test=p['id']
+                except Stop as e:st.error(str(e))
+        if S.get('test'):test_status(S.test)
+    if help_page:guide()
+    return c,keys
+
+@st.fragment(run_every=3)
+def test_status(i):
+    p,j,_=desk.read(i)
+    if p:
+        st.text(p['status'])
+        st.text('\n'.join(p['events'][-12:]))

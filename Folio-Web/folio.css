@@ -1,0 +1,159 @@
+.stApp{
+ --leaf:#116c5d;--tint:#e3f2eb;--rail:#f4f7f5;--edge:#dfe6e2;--sub:#61716d;
+ --paper:#fff;--ink:#192e29;
+ background:var(--paper);color:var(--ink)
+}
+@media(prefers-color-scheme:dark){
+ .stApp{--leaf:#fff;--tint:#24554b;--rail:#152420;--edge:#46655c;--paper:#101c19;--ink:#fff;--sub:#fff;color-scheme:dark}
+}
+.stMainBlockContainer{max-width:1040px;padding:3.5rem clamp(1.4rem,5vw,5rem) 5rem}
+[data-testid=stHeader]{background:transparent;height:3rem}
+[data-testid=stToolbarActions],[data-testid=stDecoration]{display:none}
+[data-testid=stSidebar]{background:var(--rail);border-right:1px solid var(--edge);max-width:275px}
+[data-testid=stSidebarHeader]{height:3.2rem}
+[data-testid=stSidebarUserContent]{padding:0 1.15rem 2rem}
+.folio-brand{display:flex;align-items:center;gap:11px;font:600 32px Georgia,serif;letter-spacing:-1.4px;padding:0 9px 26px}
+[data-testid=stSidebar] button[kind]{justify-content:start;gap:9px;border:none;background:transparent;color:var(--ink);padding:10px 14px;border-radius:10px}
+[data-testid=stSidebar] button[kind=primary]{background:var(--tint);color:var(--leaf)}
+[data-testid=stSidebar] button[kind=primary] p{font-weight:600}
+[data-testid=stSidebar] button[kind]:hover{background:var(--tint);color:var(--leaf)}
+[data-testid=stSidebar] [data-testid=stVerticalBlock]{gap:.24rem}
+[data-testid=stSidebar] [data-testid=stCaptionContainer]{padding:6px 12px}
+[data-testid=stSidebar] hr{margin:18px 6px;border-color:var(--edge)}
+[data-testid=stSidebar] [data-testid=stCaptionContainer] p{font-size:13px;color:var(--sub)}
+.folio-note{font-size:12px;line-height:1.6;color:var(--sub);padding:10px 12px}
+.folio-note a{color:var(--leaf)}
+.eyebrow{color:var(--leaf);font-size:11px;letter-spacing:.15em;font-weight:650;text-transform:uppercase}
+h1,h2{font-family:Georgia,serif!important;font-weight:500!important;letter-spacing:-.035em}
+.hero{text-align:center;padding:clamp(12px,4vh,52px) 0 11px}
+.hero h1{font-size:clamp(2rem,3.45vw,3.1rem)!important;line-height:1.14;color:var(--ink);padding:.8rem 0}
+.hero p{font-size:16px;color:var(--sub);margin:0}
+.st-key-composer{border:1px solid color-mix(in srgb,var(--leaf) 36%,var(--paper));border-radius:22px;padding:14px 20px 17px;box-shadow:0 9px 36px #1649310c,0 1px 5px #16493109;background:var(--paper)}
+.st-key-composer:focus-within{border-color:var(--leaf)}
+.st-key-composer [data-baseweb=textarea],.st-key-composer [data-baseweb=base-input],.st-key-composer textarea{background:transparent!important;border:none!important;box-shadow:none!important}
+.st-key-composer textarea{padding:7px 3px!important;font-size:18px;line-height:1.55;color:var(--ink)}
+.st-key-composer textarea::placeholder{color:var(--sub);opacity:1}
+.st-key-composer [data-testid=stHorizontalBlock]{border-top:1px solid var(--edge);align-items:center;padding-top:14px}
+.stMain button[kind=primary]{background:#116c5d;color:white;border:1px solid #116c5d;border-radius:12px;padding:11px 15px;font-weight:600}
+.stMain button[kind=primary]:hover{background:#0c5549;color:white}
+.stMain button[kind=primary]:disabled{opacity:.68}
+.stApp .stMain [class*="st-key-pause_"] button[kind],
+.stApp .stMain [class*="st-key-pause_"] button[kind]:disabled{
+ background:#075548!important;color:#fff!important;border:2px solid #81cbb8!important;
+ opacity:1!important;font-weight:650;padding:.5rem 1.1rem;border-radius:10px
+}
+.stApp .stMain [class*="st-key-pause_"] button[kind]:enabled:hover{background:#0a695a!important}
+.stApp .stMain [class*="st-key-pause_"] button[kind] *{color:#fff!important;-webkit-text-fill-color:#fff}
+.stMain [role=radiogroup]{gap:4px;align-items:center}
+.stMain [role=radiogroup] label{margin:0;padding:9px 13px;border-radius:10px;gap:4px;color:var(--ink);cursor:pointer}
+.stMain [role=radiogroup] label:hover{background:var(--rail)}
+.stMain [role=radiogroup] label:has(:checked){background:#116c5d;color:#fff;box-shadow:inset 0 0 0 1px var(--leaf)}
+.stApp [role=radiogroup] label :is(div,p,span),.stApp button[kind] :is(p,span){color:inherit!important}
+.stApp .st-key-composer textarea{color:var(--ink)!important;-webkit-text-fill-color:var(--ink)}
+.stApp .st-key-composer textarea::placeholder{-webkit-text-fill-color:var(--sub)}
+@media(prefers-color-scheme:dark){
+ .stApp :is([data-testid=stText],[data-testid=stMetric],[data-testid=stWidgetLabel],.st-key-options summary,.folio-brand,.ideas-title,.folio-note) :is(div,p,span,pre,a),
+ .stApp :is([data-testid=stText], [data-testid=stMarkdownContainer] p, [data-testid=stMetricValue], [data-testid=stCaptionContainer], .eyebrow, .hero p){color:white}
+ .stApp .stMain :is([data-baseweb=input],[data-baseweb=base-input],[data-baseweb=textarea],[data-baseweb=select]>div,[data-testid=stNumberInput] button,[data-testid=stExpander] summary,[data-testid=stAlertContainer]){
+   background-color:var(--rail)!important;color:#fff!important
+ }
+ .stApp .stMain :is(input,textarea,[data-baseweb=select] span,[data-baseweb=select] div,[data-baseweb=tag] span){color:#fff!important;-webkit-text-fill-color:#fff}
+ .stApp .stMain :is(input,textarea)::placeholder{color:#fff!important;-webkit-text-fill-color:#fff;opacity:1}
+ .stApp .stMain [data-baseweb=tag]{background:#075548!important;color:#fff!important}
+
+ .stApp .stMain button[kind=primary]:disabled,.stApp .stMain button[kind=secondary]:disabled{opacity:1;background:#344942;color:#fff;border-style:dashed}
+ .stApp :is(h1,h2,h3,h4,h5,h6,.folio-brand,.ideas-title,.stText,[data-testid=stText],[data-testid=stWidgetLabel] p){color:var(--ink)}
+ .stApp .stMain :is(button[kind=secondary],button[kind=secondaryFormSubmit]){background:var(--rail);color:var(--ink);border-color:var(--edge)}
+ .stApp .stMain button[kind=secondary]:hover{background:var(--tint);color:var(--ink)}
+ .stApp [data-testid=stCaptionContainer],.stApp [data-testid=stCaptionContainer] p{color:#fff!important;opacity:1!important}
+ .stApp [data-testid=stSidebar] button[kind=primary]{color:#fff}
+ .stApp .st-key-examples button[kind] p{color:var(--ink)!important}
+ .stApp [data-testid=stExpander] summary p{color:var(--sub)}
+ .stApp [data-testid=stMarkdownContainer] a{color:var(--leaf)}
+ .stApp [role=radiogroup] label:hover:not(:has(:checked)){background:#24453e}
+}
+.stMain [role=radiogroup] label:has(:checked) p{font-weight:600}
+.stMain [role=radiogroup] label>div:first-child{position:absolute;opacity:0}
+.stMain [role=radiogroup] label:focus-within{outline:2px solid var(--leaf)}
+.stMain [role=radiogroup] p{font-size:15px}
+.st-key-options [data-testid=stExpander] details{border:0;padding:0}
+.st-key-options [data-testid=stExpander] summary{color:var(--leaf);padding:5px 0;width:fit-content}
+.st-key-options [data-testid=stExpander] summary p{font-weight:550;font-size:14px}
+.st-key-options [data-testid=stCaptionContainer] p{font-size:13px;color:var(--sub)}
+.ideas-title{font-size:16px;font-weight:600;margin:22px 0 0;letter-spacing:-.02em}
+.st-key-examples button[kind]{padding:0;gap:0;display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;overflow:hidden;border:1px solid var(--edge);border-radius:15px;background:var(--paper);color:var(--ink);height:100%;transition:transform .16s,box-shadow .16s}
+.st-key-examples button::before{content:'';aspect-ratio:3.2;background-size:cover;width:100%;display:block}
+.st-key-examples button p{text-align:left;padding:15px 17px 17px;line-height:1.45;font-size:15px;font-weight:500}
+.st-key-examples button[kind]:hover{transform:translateY(-3px);box-shadow:0 6px 20px #16493114;color:var(--leaf);border-color:var(--leaf)}
+.st-key-examples [data-testid=stHorizontalBlock]{align-items:stretch}
+.st-key-examples [data-testid=stColumn] div:has(>button),.st-key-examples [data-testid=stColumn] [data-testid=stElementContainer]{height:100%}
+:focus-visible{outline:3px solid var(--leaf);outline-offset:3px}
+@media(max-width:900px){
+ .stMainBlockContainer{padding:3.3rem 1.2rem}
+ .hero{padding-top:5px}
+ .hero p{font-size:14px}
+ .st-key-composer{padding:12px}
+ .stMain [role=radiogroup] label{padding:8px}
+ .stMain [role=radiogroup] p{font-size:14px}
+ .st-key-examples button[kind]{flex-direction:row;align-items:center}
+ .st-key-examples button::before{width:25%;height:78px;flex-shrink:0;background-position:center}
+ .st-key-examples button p{padding:10px}
+}
+@media(prefers-reduced-motion:reduce){.st-key-examples button[kind]{transition:none}}
+.hero h1{margin:0!important;padding:16px 0!important}
+[data-testid=stSidebarContent]{padding-inline:0!important}
+[data-testid=stSidebarUserContent]{padding-inline:0!important}
+[data-testid=stSidebar] [data-testid=stElementContainer]{max-width:100%}
+[data-testid=stSidebar] button[kind] p{text-align:left}
+[data-testid=stSidebar] button[kind]{padding-inline:11px}
+.st-key-options [data-testid=stCaptionContainer], [data-testid=stSidebar] [data-testid=stCaptionContainer]{opacity:1!important}
+.st-key-options [data-testid=stCaptionContainer] p,[data-testid=stSidebar] [data-testid=stCaptionContainer] p{color:var(--sub)!important;opacity:1}
+.st-key-options [data-testid=stVerticalBlock]{gap:.45rem}
+.st-key-composer [role=radiogroup]{gap:0}
+.st-key-composer [role=radiogroup] label{padding-inline:11px}
+@media(max-width:650px){
+ .st-key-composer [role=radiogroup] label{padding:7px 5px}
+ .st-key-composer [role=radiogroup] p{font-size:13px}
+ .hero{padding-top:14px}
+}
+
+/* Keep each control's surface and label paired across Streamlit and OS themes. */
+.stApp :is(.stButton,.stLinkButton,.stDownloadButton,.stFormSubmitButton) :is(button,a)[kind]{
+ background:var(--rail)!important;color:var(--ink)!important;border:1px solid var(--edge)!important;border-radius:10px;
+}
+.stApp :is(.stButton,.stLinkButton,.stDownloadButton,.stFormSubmitButton) :is(button,a)[kind] :is(div,p,span,strong){
+ color:inherit!important;-webkit-text-fill-color:currentColor!important
+}
+.stApp :is(.stButton,.stLinkButton,.stDownloadButton,.stFormSubmitButton) :is(button,a)[kind]:hover{
+ background:var(--tint)!important;color:var(--ink)!important;border-color:var(--leaf)!important
+}
+.stApp .stMain :is(.stButton,.stFormSubmitButton) button[kind^=primary],
+.stApp [data-testid=stSidebar] .stButton button[kind=primary]{
+ background:#116c5d!important;color:white!important;border-color:#116c5d!important
+}
+.stApp .stMain :is(.stButton,.stFormSubmitButton) button[kind^=primary]:hover{background:#075548!important;color:white!important}
+.stApp [data-testid=stSidebar] .stButton button[kind]{border:0!important}
+.stApp .stMain [class*="st-key-pause_"] .stButton button[kind]{background:#075548!important;color:white!important;border:2px solid #81cbb8!important}
+.stApp .stMain :is(.stButton,.stDownloadButton,.stLinkButton) [kind]:disabled{opacity:1!important;background:var(--rail)!important;color:var(--sub)!important;border-style:dashed!important}
+.stApp .stMain [data-baseweb=tab]{color:var(--ink)!important;background:var(--paper)!important}
+.stApp .stMain [data-baseweb=tab][aria-selected=true]{background:var(--tint)!important;font-weight:600}
+.stApp [data-testid=stChatMessage]{border-radius:12px;padding:1rem;gap:.85rem;color:var(--ink);background:var(--paper)}
+.stApp [data-testid=stChatMessage]:has([data-testid=stChatMessageAvatarUser]){background:var(--rail)}
+.stApp [data-testid=stChatMessage] [data-testid=stText]{font:16px/1.65 system-ui,sans-serif;overflow-wrap:anywhere}
+.stApp [data-testid=stChatMessage] [data-testid=stCaptionContainer] p{font-size:13px;font-weight:600;color:var(--leaf)!important}
+.stApp [data-testid=stChatMessageAvatarAssistant]{background:#ffbf47;color:#161e24}
+.stApp [data-testid=stChatMessageAvatarUser]{background:#ff7978;color:#161e24}
+.stApp [data-testid=stSidebar] [data-baseweb=select]>div{background:var(--paper)!important;color:var(--ink)!important}
+.stApp [data-testid=stSidebar] [data-baseweb=select] :is(div,span,input){color:var(--ink)!important}
+.stApp [data-testid=stExpander] details>summary{background:var(--rail)!important;color:var(--ink)!important}
+.stApp [data-testid=stExpander] details>summary:hover{background:var(--tint)!important}
+.stApp [data-testid=stExpander] details>summary :is(p,span,div){color:inherit!important;-webkit-text-fill-color:currentColor!important}
+.stApp [data-testid=stSidebar] [data-baseweb=select] svg{fill:var(--ink)!important}
+.stApp .stMain [data-testid=stChatMessage] [data-testid=stText] :is(div,pre){font:16px/1.65 system-ui,sans-serif;white-space:pre-wrap}
+.st-key-studio_nav{margin:1.25rem auto 1rem;max-width:800px}
+.stApp .stMain .st-key-studio_nav .stButton button[kind=primary]{background:#c42252!important;border-color:#c42252!important;color:white!important}
+.stApp .stMain .st-key-studio_nav .stButton button[kind=primary]:hover{background:#9a193e!important}
+.st-key-studio_topic{max-width:680px;margin:1rem auto;padding:1.4rem;border-radius:16px}
+.st-key-studio_topic [data-testid=stTextArea] label p{font-size:18px;font-weight:600}
+.st-key-studio_topic textarea{font-size:17px}
+.st-key-studio_nav button[kind] p{font-weight:600}
