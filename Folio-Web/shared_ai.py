@@ -40,7 +40,7 @@ def plan(action,arg,name=NAME):
     if action in ('Search','Embeddings'):return None
     cents=LITE_CENTS if name==LITE else 10
     if action=='Chat':return 'discussion',1,1
-    if action in ('Next','Panel','Ask','Auto'):
+    if action in ('Next','Panel','Ask','Auto','Peer','Refine'):
         count=int(arg) if action=='Auto' else 1
         if not 1<=count<=8:raise Stop('Invalid number of turns.')
         return 'discussion',count,cents

@@ -18,6 +18,8 @@ DEFAULT_ROLES=[
 def choices(topic,existing=()):
     pairs=list(existing)+topic_roles(topic)+policy_panel(topic)
     for pattern,name,focus in [
+        (r'gunpowder|explosive|black powder','Chemical Explosives Researcher','Explain the scientific context and safety considerations.'),
+        (r'gunpowder|firearms|black powder','Firearms & Historical Forensics Historian','Assess historical evidence, provenance and historical interpretations.'),
         (r'wetland|climate|ecolog|flood|environment|forest','Ecologist','Examine ecosystems, biodiversity and environmental impacts.'),
         (r'wetland|water|river|flood|coast','Hydrologist','Assess water flow, storage and flood risks.'),
         (r'war\b|battl|military|defen[cs]e|security','Military historian','Compare strategic decisions, logistics and historical records.'),

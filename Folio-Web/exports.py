@@ -80,6 +80,11 @@ def export(p,v,fmt):
     warnings=issues(p,text)
     refs=['['+i+'] '+' · '.join(filter(None,[a['authors'],a['title'],a['publication'],a['date'],a['doi'],a['url']])) for i,a in sources.items()]
     appendix='\n\n# References\n\n'+'\n\n'.join(refs)
+    if p.get('style','Numbered')!='Numbered' or p.get('placement','In-text')!='In-text' or any(a['url'].startswith('folio:') for a in sources.values()):
+        from study import formatted
+        text,appendix=formatted(p,text)
+    if p.get('placement')=='Bibliography only':
+        warnings=[re.sub(r'\[(\d+)\]',lambda m:sources.get(m[1],{}).get('title') or 'missing source',w) for w in warnings]
     if warnings:appendix+='\n\n# Review notes\n\n'+'\n'.join(warnings)
     article='# '+p['title']+'\n\n'+text+appendix
     if fmt=='json':return json.dumps(dict(title=p['title'],version=v,sources=sources,review=warnings,log=p['events'],usage=p['usage']),ensure_ascii=False,indent=2).encode()

@@ -6,6 +6,8 @@ trafilatura
 qdrant-client
 langchain-qdrant
 diskcache
+pypdfium2>=4.30,<6
+Pillow>=10
 streamlit==1.69.0
 litellm==1.53.1
 dspy-ai==2.4.9

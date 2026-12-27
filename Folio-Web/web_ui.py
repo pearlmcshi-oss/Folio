@@ -12,7 +12,7 @@ QUESTIONS=[
 LOGO="""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="38" height="38" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#11685c"/><path d="M8 12q6 0 11 5v14q-5-5-11-5zM32 12q-6 0-11 5v14q5-5 11-5z" fill="#f6ffed"/><path d="M17 13Q16 6 25 6Q25 13 17 13" fill="#a9ddab"/></svg>"""
 def brand():
     icon=b64encode(LOGO.encode()).decode()
-    st.html('<div class="folio-brand"><img width="38" height="38" alt="" src="data:image/svg+xml;base64,'+icon+'">Folio</div>')
+    st.html('<a href="?studio=storm" target="_self" class="folio-brand"><img width="38" height="38" alt="" src="data:image/svg+xml;base64,'+icon+'">Folio</a>')
 
 def landscape(index):
     # Three cut-paper vignettes with hand-drawn foreground details.

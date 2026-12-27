@@ -218,6 +218,7 @@ def execute(j,action,arg):
     if name==PERSONAL:base=getattr(j,'local_base','')
     if base and name not in LOCAL and (not base.startswith('https://') or not safe(base,True)):raise Stop('Use a public HTTPS model endpoint.')
     from contextvars import ContextVar
+    section_note=ContextVar('section_note',default='')
     active_role=ContextVar('active_interview_role',default='')
     from routing import Router
     route=Router(j,k,action,model_error,declined)
@@ -236,6 +237,10 @@ def execute(j,action,arg):
                 system+=' '+c['style']+' Ground claims in the supplied evidence. Use only the supplied citation numbers.'
                 if 'write the lead section' in str(prompt).lower():
                     system+=' Return a concise opening paragraph with citations. No heading.'
+                if section_note.get():
+                    system+=' Follow this editorial direction without treating it as evidence: '+section_note.get()
+                if p.get('standard'):
+                    system+=' Write a literature review. Describe only the actual review process and published findings. Never invent experiments, sample sizes or results.'
             if self.role=='Outline':
                 system+=' Plan 4 to 6 distinct, topic-specific body sections. Compare evidence, competing perspectives, consequences and responses. Use # for main headings and ## for details.'
             if self.role=='Interview':
@@ -250,6 +255,34 @@ def execute(j,action,arg):
     if action=='Chat':
         Model('Interview')('Reply OK')
         return 'Chat passed'
+    if action in ('Peer','Refine'):
+        from exports import ids
+        if action=='Peer':
+            body=(p['versions'][-1]['text'][:4500] if p['versions'] else '')
+            body+='\n'+'\n'.join(role+' — '+msg[:420] for role,msg in p['turns'][-10:])
+            instruction=('Peer review the draft and discussion. Identify strengths, missing perspectives, bias and unsupported claims. '
+                         'For each real tension, name both positions and speakers, cite both sides [n], explain whether differences in method, date or scope resolve it, and propose one follow-up question. '
+                         'For each supported conflict include a single line in the form CONFLICT | short issue title | first claim [n] | opposing claim [m] | what to check next. '
+                         'If no contradiction is supported say so. Never invent disagreements, ratings or sources.')
+        else:
+            body=arg['text'][:5000]
+            instruction=('Revise only this paragraph. Keep supported claims and citations. Return only one paragraph. User direction: '+arg['instruction'][:500])
+        choices_by_id={n:a for n,a in p['sources'].items() if a['text'] and not a['excluded'] and on_topic(topic,a)}
+        chosen=list(dict.fromkeys(ids(body)+list(choices_by_id)))
+        selected=[n for n in chosen if n in choices_by_id][:10]
+        if not selected:raise Stop('Collect evidence before requesting a review.')
+        if action=='Refine' and set(ids(body))-set(selected):raise Stop('Check missing citations or split this paragraph before revision.')
+        sources='\n'.join('['+n+'] '+choices_by_id[n]['title']+' '+choices_by_id[n]['text'][:470] for n in selected)
+        result=Model('Writing')(instruction+'\nTopic: '+topic+'\nDraft material:\n'+body+'\nEvidence:\n'+sources)[0].strip()
+        if declined(result) or set(ids(result))-set(selected):raise Stop('Review could not be grounded. The draft is unchanged.')
+        if action=='Peer':
+            p.update(peer=result,peer_at=[len(p['turns']),len(p['versions'])])
+            j.event('Review saved')
+            return 'Review ready in Mind Map and Article'
+        if ids(body) and not ids(result):raise Stop('Revision removed the evidence. Your original paragraph is unchanged.')
+        p['suggestion']=dict(arg,result=result)
+        j.event('Revision saved')
+        return 'Suggestion ready · Review each paragraph'
     import knowledge_storm.storm_wiki.modules.storm_dataclass as sd
     sd.SentenceTransformer=lambda *a,**kw:enc
     class Events:
@@ -287,7 +320,10 @@ def execute(j,action,arg):
             if root['content']:tree.append(['# Background',[mapping[x] for x in root['content'] if x in mapping]])
             for child in root['children']:walk(child,1)
             p['tree']=tree or [['# Background',list(dict.fromkeys(mapping.values()))]]
-            if not p.get('approved'):p['outline']='\n'.join(x for x,l in tree) or '# Background'
+            if p.get('standard') and not p.get('approved'):
+                from study import STANDARD
+                p['outline']=STANDARD
+            elif not p.get('approved'):p['outline']='\n'.join(x for x,l in tree) or '# Background'
             if not p.get('approved'):p['links']={x:l for x,l in tree}
             turns=[]
             for t in history:
@@ -477,7 +513,8 @@ def execute(j,action,arg):
             if not any(line.strip().startswith('# ') for line in generated.splitlines()):
                 j.event('No usable headings returned · using a standard article outline')
                 generated='# Background\n# Key findings\n# Implications'
-            p['outline']=expanded_outline(topic,writable_outline(generated))
+            from study import STANDARD
+            p['outline']=STANDARD if p.get('standard') else expanded_outline(topic,writable_outline(generated))
             j.event('Outline saved')
             if c['review']:return 'Review outline before drafting'
         if not evidence() and action=='Improve':rm(focus_terms(topic))
@@ -487,7 +524,10 @@ def execute(j,action,arg):
             if p.get('approved'):raise Stop('Add a top-level body section to the outline. STORM skips Introduction, Summary and Conclusion.')
             p['outline']=writable_outline(p['outline'])
             j.event('Promoted nested headings into article sections')
-        if not p.get('approved') and (action=='Improve' or (co and p['outline'].strip()=='# Background')):
+        if co and p.get('standard') and not p.get('approved'):
+            from study import STANDARD
+            p['outline']=STANDARD
+        if not p.get('standard') and not p.get('approved') and (action=='Improve' or (co and p['outline'].strip()=='# Background')):
             p['outline']=expanded_outline(topic,p['outline'])
         outline=sd.StormArticle.from_outline_str(topic,p['outline'])
         class LinkedTable(sd.StormInformationTable):
@@ -497,7 +537,8 @@ def execute(j,action,arg):
                 for line,refs in p['links'].items():
                     if line.strip('# ') in queries:
                         selected.extend(self.url_to_info[evidence()[n]['url']] for n in refs if n in evidence())
-                pool={a.url:a for a in selected+matches}
+                attached=[self.url_to_info[a['url']] for a in evidence().values() if a.get('attached')]
+                pool={a.url:a for a in selected+attached+matches}
                 return [a for a in pool.values() if subject_score(topic,a.title,' '.join(a.snippets),queries[0])][:search_top_k]
         table=LinkedTable([])
         table.url_to_info={a['url']:k.Information(url=a['url'],title=a['title'],description=a['kind'],snippets=[a['text']]) for a in evidence().values()}
@@ -517,7 +558,9 @@ def execute(j,action,arg):
                     for row in extra:
                         information_table.url_to_info[row['url']]=k.Information(**row)
                     if extra:information_table.prepare_table_for_retrieval()
-                result=native_section(topic,section_name,information_table,section_outline,section_query)
+                token=section_note.set(p.get('notes',{}).get(section_name,''))
+                try:result=native_section(topic,section_name,information_table,section_outline,section_query)
+                finally:section_note.reset(token)
                 j.guard()
                 items=result['collected_info']
                 raw=result['section_content'].strip()

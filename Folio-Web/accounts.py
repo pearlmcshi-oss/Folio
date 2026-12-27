@@ -7,12 +7,15 @@ from google.api_core.exceptions import AlreadyExists,FailedPrecondition,NotFound
 from registry import Stop,check,CHAT,WEB,ACADEMIC
 from desk import new,uid,now,version,unanswered,interview_turns,body_headings,missing_sections,bookmark
 
-def identify(claims):
+def identify(claims,*,session=False):
+    # Only Streamlit's signed OIDC session can outlive the original Google token.
+    # Never accept a raw expired credential or reuse it to access Google services.
+    expires=int(claims.get('exp') or 0)
     sub=claims.get('sub')
     email=claims.get('email','').strip().casefold()
     if (claims.get('iss') not in ('accounts.google.com','https://accounts.google.com')
         or not isinstance(sub,str) or not sub or claims.get('email_verified') is not True
-        or not email or int(claims.get('exp',0))<=time.time()
+        or not email or expires<=0 or (expires<=time.time() and not session)
         ):
         raise Stop('Sign in with a verified Google account. Your session may have expired.')
     if 'Gemini' in CHAT:
@@ -29,7 +32,9 @@ def client():
 
 def authenticate():
     if not st.user.get('is_logged_in',False):
-        st.title('Folio')
+        import study
+        study.intro(st,False)
+        st.caption('On a personal device, keep cookies enabled to stay signed in. Sign out on shared devices.')
         if 'Gemini' in CHAT:
             st.info('Gemini workspace · Approved adults only · Professional or business use')
         st.subheader('Your personal research library')
@@ -57,7 +62,8 @@ def authenticate():
         st.stop()
 
 def store():
-    owner=identify(st.user.to_dict())
+    if not st.user.get('is_logged_in',False):raise Stop('Sign in to continue.')
+    owner=identify(st.user.to_dict(),session=True)
     if st.session_state.get('_owner')!=owner:
         st.session_state.clear()
         st.session_state['_owner']=owner
@@ -162,7 +168,8 @@ def add_template(t):store().account.set({'templates':firestore.ArrayUnion([t])},
 
 def verified_email():
     claims=st.user.to_dict()
-    identify(claims)
+    if not st.user.get('is_logged_in',False):raise Stop('Sign in to continue.')
+    identify(claims,session=True)
     return claims['email']
 
 def allowance(name):

@@ -20,8 +20,9 @@ def bookmark(source,topic):
     import hashlib
     from search import canonical
     url=canonical(source['url'])
+    if re.fullmatch(r'folio:[0-9a-f]{64}',source['url']):url=source['url']
     if not url:raise Stop('This source has no usable link.')
-    row={k:source.get(k,'') for k in ('title','authors','publication','date','doi','text','kind')}
+    row={k:source.get(k,'') for k in ('title','authors','publication','date','doi','text','kind','pmid','citations')}
     return dict(row,id=hashlib.sha256(url.encode()).hexdigest(),url=url,topic=topic,saved=now())
 
 def bookmark_table(d):

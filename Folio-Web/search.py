@@ -40,7 +40,7 @@ def merge(db,r,s):
             len(r['title'])>55 and r['title'].casefold()==a['title'].casefold() and
             r['date'][:4]==a['date'][:4] and not any(r[k] and a[k] and r[k]!=a[k] for k in ('doi','pmid'))):
             for k,v in r.items():
-                if not a[k]: a[k]=v
+                if not a.get(k): a[k]=v
             if r['text'] and (a['access']=='Metadata' or r['access']=='Abstract' and a['access']!='Abstract'
                     or (a['url']==r['url'] and len(a['text'])<35 and len(r['text'])>len(a['text']))):
                 a.update(text=r['text'],access=r['access'])
@@ -259,6 +259,7 @@ def fetch(s,q,c,key,call):
         data=call('https://www.ebi.ac.uk/europepmc/webservices/rest/search',dict(query=query,format='json',resultType='core',pageSize=n*3 if fallback else n))
         rows=[record(a.get('title'),f"https://europepmc.org/article/{a['source']}/{a['id']}",a.get('abstractText'),a.get('authorString'),
             a.get('firstPublicationDate'),a.get('journalTitle'),a.get('doi'),a.get('pmid'),', '.join(field(a,'pubTypeList.pubType') or ['Paper']),'Abstract') for a in data['resultList']['result']]
+        for row,item in zip(rows,data['resultList']['result']):row['citations']=item.get('citedByCount')
         return relevant_abstracts(rows,q,n) if fallback else rows
     if s=='Semantic Scholar':
         data=call('https://api.semanticscholar.org/graph/v1/paper/search',dict(query=q,limit=n,fields='title,url,abstract,authors,year,venue,publicationTypes,externalIds'),{'x-api-key':key})
@@ -279,6 +280,7 @@ def fetch(s,q,c,key,call):
             abstract=' '.join(w for i,w in sorted((i,w) for w,l in (a.get('abstract_inverted_index') or {}).items() for i in l))
             rows.append(record(a['id'] and a['title'],a.get('doi') or a['id'],abstract,', '.join(x['author']['display_name'] for x in a['authorships']),
                 a.get('publication_date'),field(a,'primary_location.source.display_name'),a.get('doi'),(field(a,'ids.pmid') or '').split('/')[-1],a['type'],'Abstract'))
+        for row,item in zip(rows,data['results']):row['citations']=item.get('cited_by_count')
         return relevant_abstracts(rows,q,n) if s=='OpenAlex public' else rows[:n]
     if s=='Custom':
         path,title,url,body,when=c['fields'].split(',')
@@ -418,6 +420,14 @@ class Search:
             found={}
             active={i for i,a in db.items() if not a['excluded'] and on_topic(j.p['topic'],a)}
             raw=[query_or_queries] if isinstance(query_or_queries,str) else query_or_queries
+            raw=list(raw)
+            terms=content_terms(' '.join(str(x) for x in raw)) | content_terms(j.p['topic'])
+            for i,a in db.items():
+                if not a.get('attached') or i not in active or a['url'] in (exclude_urls or ()):continue
+                text=passage(a.get('full_excerpt') or a['text'],terms,1500)
+                if kwargs.get('required_terms') and not kwargs['required_terms'] & content_terms(text):continue
+                found[i]=dict(url=a['url'],title=a['title'],description=a['kind'],snippets=[text])
+            if j.p.get('library_only'):return list(found.values())
             for q in dict.fromkeys(clean_query(x) for x in raw):
                 if not q:continue
                 if c['mode']=='General Web' and j.p.get('action')!='Search':
