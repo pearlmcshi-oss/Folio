@@ -307,12 +307,18 @@ def execute(j,action,arg):
                     runner.warm_start()
             else:runner.warm_start()
             dm.experts=dm.experts[:MAX_PERSONAS]
-            if planned:
-                # Keep the original attributed answers instead of the generic background dialogue.
-                names={n for n,_ in planned}
-                answers=[t for t in runner.warmstart_conv_archive if t.role.partition(':')[0].strip() in names]
-                for t in answers:t.role=t.role.partition(':')[0].strip()
-                if answers:runner.conversation_history=answers
+            # The rewritten warm-up discards attribution. Use the underlying Q&A.
+            names={n.casefold():n for n,_ in planned} if planned else {
+                e['role_name'].strip().casefold():e['role_name'].strip() for e in dm.serialize_experts()}
+            answers=[]
+            for turn in runner.warmstart_conv_archive:
+                title=turn.role.partition(':')[0].strip()
+                if title.casefold() in names:
+                    turn.role=names[title.casefold()]
+                    answers.append(turn)
+            if answers:
+                runner.conversation_history=answers
+                p['opening_questions']=[t.claim_to_make for t in answers]
             j.guard()
             if not evidence() or not runner.conversation_history:raise Stop('No usable evidence. Change search or relax filters.')
             checkpoint()

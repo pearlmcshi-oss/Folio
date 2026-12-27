@@ -313,6 +313,40 @@ def cited_markdown(p,text):
     text=re.sub(r'\]\s*(?=\()',r']\\',text)
     return re.sub(r'\[(\d+)\]',link,text)
 
+def map_branches(p):
+    # Enrich the display only. Source titles must never become article headings.
+    tree=p.get('tree') or [[h,p['links'].get(h,[])] for h in p['outline'].splitlines() if h.strip('# ')]
+    def depth(h):return len(h)-len(h.lstrip('#'))
+    branches=[]
+    for i,(heading,refs) in enumerate(tree):
+        branches.append((heading,refs))
+        if i+1<len(tree) and depth(tree[i+1][0])>depth(heading):continue
+        shown=0
+        for ref in dict.fromkeys(refs):
+            item=p['sources'].get(ref)
+            if not item or item.get('excluded') or not on_topic(p['topic'],item):continue
+            title=' '.join((item.get('title') or item['url']).split())
+            if len(title)>84:title=title[:81].rstrip()+'…'
+            branches.append(('#'*(depth(heading)+1)+f' [{ref}] '+title,[ref]))
+            shown+=1
+            if shown==3:break
+    return branches
+
+def mind_map(p,tree):
+    key='node'+p['id']
+    if S.get(key,0) not in range(len(tree)):S[key]=0
+    rows=[dict(depth=len(h)-len(h.lstrip('#')),title=readable(h.lstrip('# ')),
+               count=len(set(refs))) for h,refs in tree]
+    folder=Path(__file__).with_name('folio_map')
+    if (folder/'index.html').exists():
+        render=components.declare_component('folio_map',path=str(folder))
+        event=render(topic=p['topic'],rows=rows,selected=S.get(key,0),key='map'+p['id'])
+        if event and event!=S.get('last_'+key):
+            S['last_'+key]=event
+            if event['index'] in range(len(rows)):S[key]=event['index']
+    else:st.warning('Upload folio_map/index.html beside the app to enable the interactive map.')
+    return st.selectbox('Inspect node',range(len(tree)),format_func=lambda n:tree[n][0],key=key)
+
 def discussion(p,busy,node='',links=()):
     interviews=desk.interview_turns(p)
     profiles=panel.specialists(p['topic'],p.get('research',[]))
@@ -327,7 +361,12 @@ def discussion(p,busy,node='',links=()):
                 if r=='AI respondent' and index//2<len(names):speaker=names[index//2]
                 elif r.startswith('AI interviewer') and index//2<len(names):
                     speaker='Question' if filtered else 'Question for '+names[index//2]
+                if speaker=='Background discussion moderator':speaker='Moderator'
+                elif speaker=='Background discussion expert':
+                    speaker=f'Research summary · {index+1}'
                 st.caption(label(speaker))
+                if index<len(p.get('opening_questions',[])):
+                    st.markdown('**'+label(p['opening_questions'][index])+'**')
                 if r=='AI respondent' and index//2<len(interviews):
                     turn=interviews[index//2]
                     urls={v['url'] for v in turn.get('retry_results') or turn['search_results']}
@@ -569,28 +608,12 @@ def workspace(p,j):
             st.caption('All expert and moderator voices are AI simulations.')
             node=''
             if view=='Mind Map':
-                tree=p.get('tree') or [[h,p['links'].get(h,[])] for h in p['outline'].splitlines()]
+                tree=map_branches(p)
                 st.caption('Knowledge base' if p.get('tree') else 'Outline tree')
+                if not tree:st.info('Start a discussion or generate an outline to grow your mind map.')
                 with st.expander('Text tree'):st.text('\n'.join(h for h,l in tree))
                 if tree:
-                    branches={}
-                    stack=[]
-                    for index,(line,_) in enumerate(tree):
-                        level=len(line)-len(line.lstrip('#'))
-                        while stack and stack[-1][0]>=level:stack.pop()
-                        parent=stack[-1][1] if stack else None
-                        branches.setdefault(parent,[]).append(index)
-                        stack.append((level,index))
-                    def branch(parent):
-                        for index in branches.get(parent,[]):
-                            title=tree[index][0].lstrip('# ')
-                            if index in branches:
-                                with st.expander(label(title)):
-                                    if st.button('Inspect this branch',key='branch'+str(index)):S['node'+p['id']]=index
-                                    branch(index)
-                            elif st.button(label(title),key='leaf'+str(index)):S['node'+p['id']]=index
-                    branch(None)
-                    n=st.selectbox('Inspect node',range(len(tree)),format_func=lambda n:tree[n][0],key='node'+p['id'])
+                    n=mind_map(p,tree)
                     node,links=tree[n]
                     st.caption('Open questions and related turns appear below the evidence.')
                     with st.expander('Related evidence',expanded=True):
