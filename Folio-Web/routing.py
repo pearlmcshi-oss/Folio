@@ -105,12 +105,22 @@ class Router:
         params=dict(api_key=j.keys[name],timeout=100,num_retries=0,max_tokens=limit,cache=False)
         if base:params['api_base']=base
         try:
-            client=self.engine.LitellmModel(model=model,cache=False,max_tokens=limit)
-            result=client(messages=messages,**params)
+            if self.engine is None:
+                # A saved interview needs only the provider, not STORM's article runner.
+                import litellm
+                params['cache']={'no-cache':True,'no-store':True}
+                response=litellm.completion(model=model,messages=messages,**params)
+                result=[response.choices[0].message.content]
+                usage=response.get('usage') or {}
+            else:
+                client=self.engine.LitellmModel(model=model,cache=False,max_tokens=limit)
+                result=client(messages=messages,**params)
+                usage=client.history[-1]['usage']
             if not result or not result[0]:raise ValueError()
             with j.lock:
-                j.p['usage'][name]['reported']+=client.history[-1]['usage'].get('total_tokens',0)
+                j.p['usage'][name]['reported']+=usage.get('total_tokens',0)
             return result
+        except ImportError:raise
         except Exception as exc:
             status=getattr(exc,'status_code',None)
             if status in (429,500,502,503,504) or type(exc).__name__ in (
