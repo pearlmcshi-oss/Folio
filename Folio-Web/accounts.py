@@ -34,26 +34,28 @@ def authenticate():
     if not st.user.get('is_logged_in',False):
         import study
         study.intro(st,False)
-        st.caption('On a personal device, keep cookies enabled to stay signed in. Sign out on shared devices.')
+
         if 'Gemini' in CHAT:
             st.info('Gemini workspace · Approved adults only · Professional or business use')
-        st.subheader('Your personal research library')
-        st.write('Start a cited article or invite a panel of AI specialists to discuss a question.')
-        st.caption('Sign in with a Google account. Other visitors have separate libraries. The site operator can access stored projects.')
+        st.write('Sign in with Google to save your articles, discussions and sources in your own library.')
         try:
             auth=st.secrets['auth']
             configured=(len(auth.get('cookie_secret',''))>=32 and not auth['cookie_secret'].startswith('REPLACE_')
                         and auth.get('server_metadata_url')=='https://accounts.google.com/.well-known/openid-configuration'
                         and 'firestore_service' in st.secrets)
         except (FileNotFoundError,KeyError):configured=False
-        if not configured:
+        if configured:
+            if st.button('Continue with Google',type='primary'):st.login()
+        else:
             st.warning('The site owner needs to configure Google sign-in.')
-            st.stop()
+        st.caption('Keep cookies enabled to stay signed in on your device. Sign out on shared devices.')
         with st.expander('Privacy and free usage'):
             st.write('Google provides your name, email and account identifier. Folio uses your account identifier to separate projects, discussions and templates in Firestore. The site owner administers that database. Do not enter confidential content.')
             st.write('Search queries go to the selected services. AI writing sends your prompts and evidence to your chosen provider. You can search without a model key. AI keys pass through the server for this session. Never enter a key you cannot trust the operator with.')
             st.write('Use My Library to delete projects. Free hosting and database limits are shared. Keep the tab open during research and download important work.')
-        if st.button('Continue with Google',type='primary'):st.login()
+        st.divider()
+        study.findings(st)
+        if configured and st.button('Sign in to start researching',type='primary'):st.login()
         st.stop()
     try:store()
     except Stop as e:
