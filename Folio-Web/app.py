@@ -5,7 +5,7 @@ import accounts as desk
 import panel
 from setup_ui import setup,S
 from registry import check,Stop,order
-from exports import readable,reader,export,FORMATS,sections,issues,ids
+from exports import readable,export,FORMATS,sections,issues,ids
 from search import safe,on_topic,subject_score,source_digest
 
 st.set_page_config(page_title='Folio · Research desk',page_icon='◩',layout='wide')
@@ -297,6 +297,22 @@ def outline(p,busy,run,locked):
         validate()
         p.update(outline=val.strip(),approved=True,links=links,stale=bool(p['versions']))
         commit(p)
+# Adapted from Stanford OVAL's frontend/demo_light/demo_util.py and
+# frontend/demo_costorm/storm.py. MIT notice in storm/LICENSE.
+def cited_markdown(p,text):
+    from urllib.parse import quote
+    text=readable(text).replace('$',r'\$')
+    # Only Folio's checked source URLs can become inline citation links.
+    def link(match):
+        n=match[1]
+        a=p['sources'].get(n)
+        if not a or a['excluded'] or not safe(a['url']):return f'[{n} unavailable]'
+        url=quote(a['url'],safe=':/?&=%+#;,@~-._')
+        return f'[[{n}]]({url})'
+    text=re.sub(r'!(?=\[)',r'\\!',text)
+    text=re.sub(r'\]\s*(?=\()',r']\\',text)
+    return re.sub(r'\[(\d+)\]',link,text)
+
 def discussion(p,busy,node='',links=()):
     interviews=desk.interview_turns(p)
     profiles=panel.specialists(p['topic'],p.get('research',[]))
@@ -327,7 +343,7 @@ def discussion(p,busy,node='',links=()):
                         with st.expander('Original response and search queries'):
                             st.text(readable(t))
                             st.text('\n'.join(turn.get('retry_queries') or turn.get('search_queries') or []))
-                    else:st.text(readable(t))
+                    else:st.markdown(cited_markdown(p,t))
                     if hits:
                         with st.expander(f'Retrieved sources ({len(hits)})',expanded=missing):
                             for n,v in hits:
@@ -335,7 +351,8 @@ def discussion(p,busy,node='',links=()):
                                 st.text(readable(v['text'])[:500])
                                 if safe(v['url']):st.link_button(f'Question {index//2+1} · Open source [{n}]',v['url'])
                                 bookmark_button(p,n,'interview'+str(index))
-                else:st.text(readable(t))
+                elif question:st.text(readable(t))
+                else:st.markdown(cited_markdown(p,t))
 
     if p['co'] and not node and p.get('state') and p['sources'] and any(not on_topic(p['topic'],a) for a in p['sources'].values()):
         first=p.get('panel_start',next((n for n,(r,_) in enumerate(p['turns']) if r=='You'),len(p['turns'])))
@@ -392,6 +409,21 @@ def new_topic(co):
     if S.studio:studio_page('costorm' if co else 'storm')
     go('New Session')
 
+def display_main_article(p,text):
+    # Use one page scroll and stable anchors, including repeated section names.
+    parts=sections(text)
+    toc=reference_panel.expander('Table of contents',expanded=True)
+    with st.container(border=True,key='storm_reader'):
+        for i,(heading,body) in enumerate(parts):
+            if heading:
+                title=heading.lstrip('# ').strip()
+                depth=len(heading)-len(heading.lstrip('#'))
+                anchor=f'section-{i}'
+                toc.markdown('  '*min(depth-1,3)+'- ['+label(title)+'](#'+anchor+')')
+                render=st.header if depth==1 else st.subheader
+                render(label(title),anchor=anchor)
+            if body.strip():st.markdown(cited_markdown(p,body.strip()))
+
 def article(p,busy,run,locked):
     vs=p['versions']
     if not vs:
@@ -400,11 +432,15 @@ def article(p,busy,run,locked):
     idx=st.selectbox('Version',list(reversed(range(len(vs)))),format_func=lambda n:f"v{n+1} · {vs[n]['date']}",key='v'+p['id']+str(len(vs)))
     v=vs[idx]
     if p['stale'] or v['revision']!=len(p['turns']) or v['outline']!=p['outline']:st.warning('Discussion, sources or outline changed. Review this version.')
-    for msg in issues(p,v['text']):st.text('⚠ '+msg)
-    st.caption('Open a citation to inspect the excerpt. A valid ID does not establish support. Check conflicting findings and missing citations.')
+    warnings=issues(p,v['text'])
+    if warnings:
+        with st.expander(f'Review notes · {len(warnings)}'):
+            for msg in warnings:st.text('⚠ '+msg)
+    st.caption('Open a numbered citation to read the original source. The sidebar shows the contents and reference highlights.')
     if v.get('writer'):st.caption(v['writer'])
     st.subheader('Collaborative report' if p['co'] else 'Final article')
-    refs=[n for n in ids(v['text']) if n in p['sources']]
+    display_main_article(p,v['text'])
+    refs=[n for n in ids(v['text']) if n in p['sources'] and not p['sources'][n]['excluded']]
     if refs:
         with st.expander('Evidence by section',icon=':material/fact_check:'):
             st.caption('Check the titles and open the citations in the article to read excerpts. A topic match alone cannot verify a claim.')
@@ -422,12 +458,14 @@ def article(p,busy,run,locked):
         with reference_panel.expander('References',expanded=True):
             n=st.selectbox('Select a reference',refs,format_func=lambda n:source_label(p,n))
             a=p['sources'][n]
-            st.text(source_label(p,n))
-            if safe(a['url']):st.link_button('View original ↗',a['url'])
+            st.markdown('**Title**')
+            st.text(a['title'])
+            if safe(a['url']):
+                st.markdown('**URL**')
+                st.write(a['url'])
             bookmark_button(p,n,'reference')
-            st.caption('Highlights')
+            st.markdown('**Highlights**')
             st.text(readable(a['text'] or 'Metadata only'))
-    components.html(reader(p,v['text']),height=680,scrolling=True)
     if p['turns']:
         with st.expander('Explore the discussion' if p['co'] else 'Explore the brainstorming process'):
             discussion(p,busy)
@@ -450,11 +488,12 @@ def workspace(p,j):
     busy=bool(j)
     paused=p.get('outcome')=='paused' or p['status'].startswith('Paused ·')
     failed=p.get('outcome')=='error' or p['status'].startswith(('Ollama ·','LM Studio ·','Worker stopped','Interrupted ·','Job limit reached'))
-    library_button,new_button=st.columns(2)
+    with st.container(key='studio_nav'):
+        library_button,new_button=st.columns(2)
     if library_button.button('My Articles',icon=':material/home:'):
         if S.studio:studio_page('articles')
         go('My Library')
-    if new_button.button('Create New Article',icon=':material/add:'):new_topic(False)
+    if new_button.button('Create New Article',icon=':material/search:',type='primary',use_container_width=True):new_topic(False)
     st.html('<div class="eyebrow">'+('Co-STORM · Expert discussion' if p['co'] else 'STORM · Article research')+'</div>')
     from html import escape
     st.markdown('<h1>'+escape(p['title'])+'</h1>',unsafe_allow_html=True)
@@ -564,28 +603,28 @@ def workspace(p,j):
             discussion(p,busy,node,links if node else ())
             if p['co'] and p.get('state'):
                 if st.button('Start a different topic',disabled=busy):new_topic(True)
-                with st.container(border=True):
-                    q=st.text_area('Add your perspective or question (optional)',placeholder='Which trade-offs should the panel explore?',key='perspective'+p['id']+str(len(p['turns'])))
-                    with st.expander('Choose discussion personas'):
-                        role_text=persona_picker(p['topic'],'roles'+p['id'],members,busy)
-                    group=st.checkbox('Ask the whole panel',value=True,key='group'+p['id'])
-                    if group:
-                        st.caption('Panel specialists can reply in parallel using your selected provider.')
+                with st.expander('Choose discussion personas'):
+                    group=st.checkbox('Ask the whole panel',value=False,key='group'+p['id'])
+                    if group:st.caption('Panel specialists can reply in parallel using your selected provider.')
+                    else:st.caption('Co-STORM chooses each speaker. Leave the selection empty to let the panel adapt to your questions.')
+                    role_text=persona_picker(p['topic'],'roles'+p['id']+str(group),members if group else p.get('panel',[]),busy)
+                with st.form('costorm_contribution'+p['id'],clear_on_submit=True):
+                    q=st.text_area('Add your perspective or question (optional)',placeholder='For example, compare the economic risks with the security benefits.')
                     send,more=st.columns(2)
-                    ask=send.button('Send and continue discussion',type='primary',disabled=busy or not q.strip())
-                    advance=more.button('Let Co-STORM continue',disabled=busy)
-                    if ask or advance:
-                        prompt=((node.strip('# ')+' · ' if node else '')+q.strip()) if ask else ''
-                        p['panel']=panel.parse_roles(role_text,panel.choices(p['topic'],members))
-                        if group:
-                            run('Panel',dict(question=prompt,roles=role_text))
-                        elif ask:run('Ask',prompt)
-                        else:run('Next')
-                    with st.expander('Continue for multiple turns'):
-                        count=st.number_input('Turns',1,c['turns'],1)
-                        if st.button('Auto-run',disabled=busy):
-                            p['panel']=panel.parse_roles(role_text,panel.choices(p['topic'],members))
-                            run('Auto',count)
+                    ask=send.form_submit_button('Send and continue discussion',type='primary',disabled=busy)
+                    advance=more.form_submit_button('Let Co-STORM continue',disabled=busy)
+                with st.expander('Continue for multiple turns'):
+                    count=st.number_input('Turns',1,c['turns'],1)
+                    auto=st.button('Auto-run',disabled=busy)
+                if ask and not q.strip():
+                    st.warning('Enter a question or choose Let Co-STORM continue.')
+                elif ask or advance or auto:
+                    prompt=((node.strip('# ')+' · ' if node else '')+q.strip()) if ask else ''
+                    p['panel']=panel.parse_roles(role_text,panel.choices(p['topic'],members)) if role_text else []
+                    if auto:run('Auto',count)
+                    elif group and role_text:run('Panel',dict(question=prompt,roles=role_text))
+                    elif ask:run('Ask',prompt)
+                    else:run('Next')
                 excluded=any(a['excluded'] or not on_topic(p['topic'],a) for a in p['sources'].values())
                 native=st.checkbox('Write directly from the Co-STORM knowledge map',value=bool(S.studio) and not excluded and not p.get('approved'),disabled=excluded,help='Uses the original Co-STORM report generator. Turn off to use your editable outline. Excluded or off-topic sources require the filtered outline writer.')
                 if p['outline'] and st.button('Generate collaborative report',disabled=busy or locked,type='primary'):

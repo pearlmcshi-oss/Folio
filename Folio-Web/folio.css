@@ -157,6 +157,16 @@ h1,h2{font-family:Georgia,serif!important;font-weight:500!important;letter-spaci
 .st-key-studio_topic [data-testid=stTextArea] label p{font-size:18px;font-weight:600}
 .st-key-studio_topic textarea{font-size:17px}
 .st-key-studio_nav button[kind] p{font-weight:600}
+.stApp .stMain .st-key-storm_reader{padding:clamp(1rem,3vw,2.2rem);border-color:var(--edge)}
+.stApp .stMain .st-key-storm_reader :is(h2,h3){font-family:system-ui,sans-serif!important;font-weight:700!important;line-height:1.28;scroll-margin-top:4rem}
+.stApp .stMain .st-key-storm_reader h2{font-size:1.65rem!important}
+.stApp .stMain .st-key-storm_reader h3{font-size:1.25rem!important}
+.stApp .stMain .st-key-storm_reader :is(p,li){font-size:1.08rem;line-height:1.73;color:var(--ink);overflow-wrap:anywhere}
+.stApp .stMain :is(.st-key-storm_reader,[data-testid=stChatMessage]) a{color:#075fb5!important;text-underline-offset:.15em}
+.stApp [data-testid=stSidebar] [data-testid=stExpander] [data-testid=stText]{overflow-wrap:anywhere;white-space:pre-wrap}
+@media(prefers-color-scheme:dark){
+ .stApp .stMain :is(.st-key-storm_reader,[data-testid=stChatMessage]) a{color:#a6d8ff!important}
+}
 .st-key-interviews{
  --focus-bg:#e7f2ff;--focus-ink:#124575;--question-bg:#f6f8fb;--accent:#bc204d;
  border:1px solid var(--edge);border-radius:12px;padding:0 1rem 1rem;

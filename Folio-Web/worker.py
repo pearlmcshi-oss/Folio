@@ -217,6 +217,8 @@ def execute(j,action,arg):
     if name in LOCAL and base!=CHAT[name][1]:raise Stop('Use the standard loopback address for local mode.')
     if name==PERSONAL:base=getattr(j,'local_base','')
     if base and name not in LOCAL and (not base.startswith('https://') or not safe(base,True)):raise Stop('Use a public HTTPS model endpoint.')
+    from contextvars import ContextVar
+    active_role=ContextVar('active_interview_role',default='')
     from routing import Router
     route=Router(j,k,action,model_error,declined)
     class Model(k.LitellmModel):
@@ -238,6 +240,9 @@ def execute(j,action,arg):
                 system+=' Plan 4 to 6 distinct, topic-specific body sections. Compare evidence, competing perspectives, consequences and responses. Use # for main headings and ## for details.'
             if self.role=='Interview':
                 system+=' For queries use short keyword phrases with the named subject. For answers cite supported facts first, then identify specific gaps. Avoid speculation.'
+                if not co and active_role.get():
+                    from answers import GUIDANCE
+                    system+=' Specialist perspective: '+active_role.get()+'. '+GUIDANCE+' Cite each finding with [n].'
             if self.role=='Questions':
                 system+=' Ask one focused question about a documented example, mechanism or decision. Avoid quotas, superlatives, popularity rankings and multi-part lists unless the user explicitly requires them.'
             msgs=[dict(role='system',content=system)]+(messages or [dict(role='user',content=prompt)])
@@ -293,7 +298,7 @@ def execute(j,action,arg):
             j.event('Saved discussion · '+str(len(turns))+' turns')
         if 'state' not in p:
             j.event('Warming up the roundtable')
-            initial=planned or topic_roles(topic)[:MAX_PERSONAS]
+            initial=planned
             if initial:
                 from unittest.mock import patch
                 from types import SimpleNamespace
@@ -316,22 +321,22 @@ def execute(j,action,arg):
             runner.knowledge_base=k.KnowledgeBase.from_dict(state['kb'],cfg.knowledge_base_lm,args.node_expansion_trigger_count,enc)
             runner.conversation_history=[k.ConversationTurn.from_dict(v) for v in state['history']]
             dm.experts.clear()
-            members=planned or roster(p)[:MAX_PERSONAS]
+            members=planned or [(e['role_name'],e['role_description']) for e in state['experts']][:MAX_PERSONAS] or roster(p)[:MAX_PERSONAS]
             queue=[e['role_name'] for e in state['experts']]
             if set(queue)=={n for n,_ in members}:
                 members=sorted(members,key=lambda x:queue.index(x[0]))
             dm.deserialize_experts([dict(topic=topic,role_name=n,role_description=d) for n,d in members])
-            # Native Co-STORM can add a generalist and replace specialists after a question.
-            # Keep the moderator policy but rotate only through the selected panel.
-            native_policy=dm.get_next_turn_policy
-            def panel_policy(*args,**kw):
-                policy=native_policy(*args,**kw)
-                if policy.agent is dm.general_knowledge_provider:
-                    policy.agent=dm.experts[0]
-                    if not kw.get('dry_run'):dm.experts.append(dm.experts.pop(0))
-                policy.should_update_experts_list=False
-                return policy
-            dm.get_next_turn_policy=panel_policy
+            # Let Co-STORM choose the next speaker. Pin membership only on request.
+            if planned:
+                native_policy=dm.get_next_turn_policy
+                def pinned(*args,**kw):
+                    policy=native_policy(*args,**kw)
+                    policy.should_update_experts_list=False
+                    if policy.agent is dm.general_knowledge_provider:
+                        policy.agent=dm.experts[0]
+                        if not kw.get('dry_run'):dm.experts.append(dm.experts.pop(0))
+                    return policy
+                dm.get_next_turn_policy=pinned
             dm.next_turn_moderator_override=state['override']
             if action=='Panel':
                 from panel import run_panel
@@ -369,6 +374,9 @@ def execute(j,action,arg):
                 j.guard()
                 previous=len(runner.conversation_history)
                 runner.step()
+                dm.experts=dm.experts[:MAX_PERSONAS]
+                if not dm.experts:
+                    dm.deserialize_experts([dict(topic=topic,role_name=n,role_description=d) for n,d in members])
                 if len(runner.conversation_history)<=previous:
                     raise Stop('Co-STORM received no new turn. Check the model settings and try continuing again.')
                 checkpoint()
@@ -401,8 +409,6 @@ def execute(j,action,arg):
         from answers import Interviews
         interviews=Interviews(j,rm,Model('Interview'),section_body,focus_terms(topic),k.Information)
         from panel import brainstorm
-        from contextvars import ContextVar
-        active_role=ContextVar('active_interview_role',default='')
         simulator=curation.conv_simulator
         simulate=simulator.forward
         def interview(topic,persona,ground_truth_url,callback_handler):
@@ -410,7 +416,20 @@ def execute(j,action,arg):
             try:return simulate(topic,persona,ground_truth_url,callback_handler)
             finally:active_role.reset(token)
         simulator.forward=interview
+        native_answer=simulator.topic_expert.forward
         def respond(topic,question,ground_truth_url):
+            if name!='Folio Lite':
+                from answers import checked_reply,supported
+                from search import question_terms
+                output=native_answer(topic,question,ground_truth_url)
+                j.guard()
+                rows=[r.to_dict() for r in output.searched_results]
+                focus=question_terms(topic,question)
+                reply=checked_reply(section_body(output.answer,len(rows)),rows,focus,question)
+                if supported(reply,rows,focus):
+                    output.answer=reply
+                    return output
+                j.event('STORM interview needs more evidence ? checking focused sources')
             return interviews.forward(topic,question,ground_truth_url,active_role.get())
         simulator.topic_expert.forward=respond
         def perspectives(topic,max_num_persona):
@@ -472,7 +491,8 @@ def execute(j,action,arg):
                 for line,refs in p['links'].items():
                     if line.strip('# ') in queries:
                         selected.extend(self.url_to_info[evidence()[n]['url']] for n in refs if n in evidence())
-                return list({a.url:a for a in selected+matches}.values())[:search_top_k]
+                pool={a.url:a for a in selected+matches}
+                return [a for a in pool.values() if subject_score(topic,a.title,' '.join(a.snippets),queries[0])][:search_top_k]
         table=LinkedTable([])
         table.url_to_info={a['url']:k.Information(url=a['url'],title=a['title'],description=a['kind'],snippets=[a['text']]) for a in evidence().values()}
         if action=='Polish':
@@ -482,67 +502,37 @@ def execute(j,action,arg):
             draft=sd.StormArticle.from_string(topic,pending['text'],pending['references'])
         else:
             written=set()
-            writer=Model('Writing')
+            native_section=runner.storm_article_generation.generate_section
             def write_section(topic,section_name,information_table,section_outline,section_query):
-                j.event('Writing · '+section_name)
-                items=information_table.retrieve_information(queries=section_query,search_top_k=c['k'])
+                j.event('Writing ? '+section_name)
                 terms=content_terms(section_name)
-                selected={evidence()[n]['url'] for line,refs in p['links'].items()
-                          if line.strip('# ') in section_query for n in refs if n in evidence()}
-                def rank(a):
-                    text=' '.join(a.snippets)
-                    score=subject_score(topic,a.title,text,section_name)
-                    overlap=len(terms & content_terms(a.title+' '+text))
-                    return (a.url in selected,score,overlap)
-                def shortlist(pool):
-                    ranked=sorted({a.url:a for a in pool}.values(),key=rank,reverse=True)
-                    return [a for a in ranked if rank(a)[1]][:c['k']]
-                # Re-rank the entire eligible pool so generic embedding hits cannot
-                # displace an exact title match before the writer sees it.
-                items=shortlist(items+list(information_table.url_to_info.values()))
-                needs_search=action=='Improve' or not any(rank(a)[2] for a in items)
-                previous_excerpts=None
-                for attempt in range(2):
-                    if (attempt or not items or needs_search) and len(evidence())<c.get('limit',24):
-                        j.event('Looking for better evidence · '+section_name)
-                        query=focused_query(topic,focus_terms(topic)+' '+section_name)
-                        if attempt:query=focused_query(topic,section_name+' '+topic)
-                        extra=rm(query)
-                        items=shortlist([k.Information(**a) for a in extra]+items)
-                    if not items:continue
-                    from search import passage
-                    excerpts='\n'.join(f"[{i}] {a.title} — {passage(' '.join(a.snippets),terms,1100)}" for i,a in enumerate(items,1))
-                    if excerpts==previous_excerpts:break
-                    previous_excerpts=excerpts
-                    context=''
-                    if co and all(on_topic(topic,a) for a in p['sources'].values()):
-                        context='\nDiscussion context (verify against evidence): '+str(p['turns'][-4:])[:1100]
-                    length=min(100 if name==LITE else 220,max(50,c['output']//3))
-                    raw=writer(f"Topic: {topic}\nFocus: {section_outline}{context}\nEvidence:\n{excerpts}\n"
-                        f"The section you need to write: {section_name}\n"
-                        f"Write only this section, about {length} words, without a heading. "
-                        "Start each paragraph with its source number in square brackets. Example format: [1] A specific finding. "
-                        "Explain the evidence and its implications for this section. Use only facts from the excerpts. "
-                        "Give supported examples even if the evidence does not establish a ranking. "
-                        "No bibliography. If nothing is relevant, return no claims. Begin with the citation.")[0]
-                    body=section_body(raw,len(items))
-                    fingerprint=re.sub(r'\[\d+\]|\W+','',body.casefold())
-                    if len(fingerprint)>20 and fingerprint not in written and not declined(body) and re.search(r'\[\d+\]',body):
-                        written.add(fingerprint)
-                        return dict(section_name=section_name,section_content='# '+section_name+'\n'+body,collected_info=items)
-                # Never assign a citation to unsupported generated prose.
-                for i,a in enumerate(items,1):
-                    for sentence in re.split(r'(?<=[.!?])\s+', ' '.join(a.snippets)):
-                        words=content_terms(sentence)
-                        if not (terms & words) or not 35<=len(sentence)<=320 or sentence[-1] not in '.!?':continue
-                        quote=re.sub(r'\[\d+\]','',sentence).strip()
-                        key=re.sub(r'\W+','',quote.casefold())
-                        if key in written:continue
-                        written.add(key)
-                        j.event('Source excerpt only · '+section_name)
-                        return dict(section_name=section_name,section_content=f'# {section_name}\nSource excerpt only · “{quote}” [{i}]',collected_info=items)
-                j.event('No distinct cited text · '+section_name)
-                return dict(section_name=section_name,section_content='',collected_info=[])
+                if (action=='Improve' or not any(terms & content_terms(a['text']) for a in evidence().values())) and len(evidence())<c['limit']:
+                    extra=rm(focused_query(topic,section_name+' '+focus_terms(topic)))
+                    for row in extra:
+                        information_table.url_to_info[row['url']]=k.Information(**row)
+                    if extra:information_table.prepare_table_for_retrieval()
+                result=native_section(topic,section_name,information_table,section_outline,section_query)
+                j.guard()
+                items=result['collected_info']
+                raw=result['section_content'].strip()
+                # Preserve STORM's subsections. Anchor the top heading to the approved outline.
+                body=re.sub(r'^#\s+[^\n]*\n?', '',raw,count=1).strip()
+                body=re.sub(r'(?m)^# ', '## ',body)
+                body=re.sub(r'\[(\d+)\]',lambda m:m[0] if len(m[1])<5 and 1<=int(m[1])<=len(items) else '',body)
+                fingerprint=re.sub(r'\[\d+\]|\W+','',body.casefold())
+                if len(fingerprint)>20 and fingerprint not in written and not declined(body) and re.search(r'\[\d+\]',body):
+                    written.add(fingerprint)
+                    result['section_content']='# '+section_name+'\n'+body
+                    return result
+                from answers import extract
+                excerpt=extract([dict(snippets=a.snippets) for a in items ],terms)
+                if excerpt and excerpt not in written:
+                    written.add(excerpt)
+                    result['section_content']='# '+section_name+'\n'+excerpt.replace('Source excerpt only ','Source excerpt only ? ',1)
+                else:
+                    result['section_content']=''
+                    j.event('No distinct cited text ? '+section_name)
+                return result
             runner.storm_article_generation.generate_section=write_section
             draft=runner.run_article_generation_module(outline,table,cb)
         def translated(article):

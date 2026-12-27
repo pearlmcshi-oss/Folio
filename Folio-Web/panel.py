@@ -124,7 +124,8 @@ def roles(topic,experts):
     return result
 
 def roster(p):
-    return (p.get('panel') or roles(p['topic'],p.get('state',{}).get('experts',[])))[:MAX_PERSONAS]
+    active=[(a['role_name'],a['role_description']) for a in p.get('state',{}).get('experts',[])]
+    return (p.get('panel') or active or roles(p['topic'],[]))[:MAX_PERSONAS]
 
 def parse_roles(text,defaults):
     names=[s.strip() for s in text.splitlines() if s.strip()]
