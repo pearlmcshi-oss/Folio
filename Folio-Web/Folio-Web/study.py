@@ -1,0 +1,200 @@
+"""Shared research, writing and citation tools. Numeric IDs stay in the working draft."""
+import re,base64
+from pathlib import Path
+from registry import Stop
+
+STANDARD='# Introduction and scope\n# Methodology\n# Results\n# Discussion\n# Limitations and implications'
+STYLES=['Numbered','APA 7','Chicago 18','Harvard']
+MODES=['In-text','Footnotes','Bibliography only']
+
+def intro(st,co):
+    art=base64.b64encode(Path(__file__).with_name('roundtable.jpg').read_bytes()).decode()
+    title='Co-STORM' if co else 'Folio'
+    sub='Invite specialists, listen to their discussion or take a turn yourself.' if co else 'Explore a question from several perspectives and build a cited article.'
+    st.html(f'<div class="manuscript"><div><small>{"THE ROUND TABLE" if co else "RESEARCH LIBRARY"}</small><h1>{title}</h1><p>{sub}</p></div><img alt="Knights at the Round Table" src="data:image/jpeg;base64,{art}"></div>')
+    with st.expander('How STORM and Co-STORM work'):
+        st.write('STORM explores a topic through interviews. Each perspective asks questions, reads evidence and follows up. The interviews inform an outline and a cited article.')
+        st.write('Co-STORM brings the perspectives into one moderated conversation. You can observe, join the discussion and request a report.')
+        a,b=st.columns(2)
+        a.metric('Organisation preference margin','25 percentage points')
+        b.metric('Coverage preference margin','10 percentage points')
+        st.caption('Stanford’s STORM evaluation against an outline-driven retrieval baseline. These figures describe STORM in that study and do not measure Folio or Co-STORM.')
+        st.markdown('[STORM study](https://aclanthology.org/2024.naacl-long.347/) · [Round Table artwork, public domain](https://commons.wikimedia.org/wiki/File:Apparition_saint_graal.jpg)')
+
+def rating(topic):
+    words=set(re.findall(r'\w+',topic.lower()))
+    focus=bool(words & set('how why what which should compare analyse analyze explain assess evaluate discuss investigate explore examine can does did'.split()))
+    context=bool(words & set('in for since during between after before from impact versus vs compared across among through with'.split()) or re.search(r'\d{4}',topic))
+    if len(words)<5:return 'Needs context · Add a specific question, place or period.'
+    if not focus:return 'Promising · Say what you want to compare, explain or evaluate.'
+    if len(words)<11 or not context:return 'Focused · Specify a time frame, audience or example to investigate.'
+    return 'Great prompt · Folio will use this question and context when generating text.'
+
+def preferences(st,defaults,key):
+    cols=st.columns(2)
+    style=cols[0].selectbox('Citation style',STYLES,index=STYLES.index(defaults.get('style','Numbered')),key=key+'style')
+    mode=cols[1].selectbox('Placement',MODES,index=MODES.index(defaults.get('placement','In-text')),key=key+'placement')
+    st.caption('Draft formatting uses available metadata. Check names, dates and journal details before submission. Footnotes appear beneath their paragraph.')
+    return dict(style=style,placement=mode)
+
+def attach(p,rows):
+    from search import merge,passage,content_terms,on_topic
+    if len(rows)>5:raise Stop('Attach up to five sources.')
+    for a in rows:
+        if not a.get('text'):raise Stop('Choose sources with readable text or an abstract.')
+        r={k:a.get(k,'') for k in ['title','url','text','authors','date','publication','doi','pmid','kind']}
+        r.update(access='Saved excerpt',attached=True,citations=a.get('citations'))
+        if not on_topic(p['topic'],r):
+            raise Stop('Check topic match for '+r['title']+'. Add the subject to your prompt or select another source.')
+        r['full_excerpt']=r['text']
+        r['text']=passage(r['text'],content_terms(p['topic']),2400)
+        i=merge(p['sources'],r,'Source Library')
+        p['sources'][i].update(attached=True,excluded=False,full_excerpt=r['full_excerpt'])
+    if sum(bool(a.get('attached')) for a in p['sources'].values())>5:raise Stop('This project already has attached sources. Select up to five in total.')
+    p.pop('_queries',None)
+
+def citation(a,style):
+    authors=a.get('authors','').strip()
+    names=[s.strip() for s in re.split(r';\s*|,\s*(?=[^,]+ [A-Z]{1,4}(?:,|$))',authors) if s.strip()]
+    def surname(n):
+        if ',' in n:return n.split(',')[0]
+        parts=n.split()
+        if len(parts)<2:return n
+        if re.fullmatch('[A-Z.]{1,5}',parts[-1]):return ' '.join(parts[:-1])
+        if re.search(r'University|Department|Agency|Ministry|Organization|Council|Institute|Association|Office',n):return n
+        return parts[-1]
+    title=a.get('title') or 'Untitled'
+    year=(a.get('date') or 'n.d.')[:4]
+    short=surname(names[0]) if names else '“'+title[:65]+'”'
+    if len(names)>2:short+=' et al.'
+    elif len(names)==2:short+=(' & ' if style=='APA 7' else ' and ')+surname(names[1])
+    locator='https://doi.org/'+a['doi'] if a.get('doi') else a['url'] if a['url'].startswith('http') else 'Personal source'
+    venue=a.get('publication','')
+    inline='('+short+(' ' if style=='Chicago 18' else ', ')+year+')'
+    def author_credit(n,first):
+        # Europe PMC commonly supplies family names followed by initials.
+        m=re.fullmatch(r'(.+?)\s+([A-Z]{1,5})',n)
+        if m:
+            family,initials=m.groups()
+            given=' '.join(c+'.' for c in initials)
+        elif ',' not in n and surname(n)!=n:
+            family=surname(n)
+            given=n[:-len(family)].strip()
+            if style!='Chicago 18':given=' '.join(w[0].upper()+'.' for w in given.split())
+        else:return n
+        return family+', '+given if first or style!='Chicago 18' else given+' '+family
+    if names and style!='Numbered':
+        credits=[author_credit(n,i==0) for i,n in enumerate(names)]
+        conjunction=' & ' if style=='APA 7' else ' and '
+        authors=credits[0] if len(credits)==1 else ', '.join(credits[:-1])+(',' if style=='APA 7' or len(credits)>2 else '')+conjunction+credits[-1]
+    if style=='Chicago 18':
+        fields=[authors,year,'“'+title.rstrip('.')+'.”',venue,locator]
+    elif style=='Harvard':
+        fields=[(authors+' ('+year+')').strip(),'‘'+title+'’',venue,'Available at '+locator if locator.startswith('http') else locator]
+    elif style=='APA 7':
+        fields=[authors,'('+year+')',title,venue,locator] if authors else [title,'('+year+')',venue,locator]
+    else:fields=[authors,title,venue,year,locator]
+    entry=''
+    for field in filter(None,fields):
+        if entry:entry+=' ' if entry.endswith(('.','.”','?','!')) else '. '
+        entry+=field
+    return inline,entry
+
+def formatted(p,text):
+    from exports import ids
+    style=p.get('style','Numbered')
+    placement=p.get('placement','In-text')
+    refs={n:citation(p['sources'][n],style) for n in ids(text) if n in p['sources'] and not p['sources'][n]['excluded']}
+    if placement=='Footnotes':
+        result=[]
+        counter=0
+        for part in re.split(r'\n\s*\n',text):
+            notes=[]
+            def note(m):
+                nonlocal counter
+                if m[1] not in refs:return m[0]
+                counter+=1
+                mark=str(counter).translate(str.maketrans('0123456789','⁰¹²³⁴⁵⁶⁷⁸⁹'))
+                notes.append(mark+' '+refs[m[1]][1])
+                return mark
+            result.append(re.sub(r'\[(\d+)\]',note,part))
+            result.extend(notes)
+        return '\n\n'.join(result),''
+    def replace(m):
+        if m[1] not in refs:return m[0]
+        if placement=='Bibliography only':return ''
+        return m[0] if style=='Numbered' else ' '+refs[m[1]][0]
+    body=re.sub(r'\[(\d+)\]',replace,text)
+    body=re.sub(r' +([.,;:])',r'\1',body)
+    bibliography=[('['+n+'] ' if style=='Numbered' and placement=='In-text' else '')+v for n,(_,v) in refs.items()]
+    if style!='Numbered' or placement=='Bibliography only':bibliography.sort(key=str.casefold)
+    return body,('\n\n# References\n\n'+'\n\n'.join(bibliography)) if bibliography else ''
+
+def paragraphs(text):
+    return [m for m in re.finditer(r'(?m)^(?!#|\s*$).+(?:\n(?!#|\s*$).+)*',text)]
+
+def conflicts(p):
+    from exports import ids
+    if p.get('peer_at')!=[len(p['turns']),len(p['versions'])]:return []
+    result=[]
+    for line in p.get('peer','').splitlines():
+        if not line.lstrip(' -*').startswith('CONFLICT'):continue
+        parts=[s.strip() for s in line.split('|')]
+        if len(parts)!=5:continue
+        _,issue,a,b,check=parts
+        left,right=ids(a),ids(b)
+        if not left or not right or len(set(left+right))<2:continue
+        if any(p['sources'].get(n,{}).get('excluded',True) for n in left+right):continue
+        result.append(('# Check · '+issue,left+right))
+        result.extend([('## '+a,left),('## '+b,right),('## '+check,left+right)])
+    return result
+
+def peer(st,p,busy,run):
+    with st.expander('Contradiction map · Peer review',expanded=bool(p.get('peer'))):
+        st.caption('AI review samples the latest draft, up to ten recent turns and ten sources. It uses your provider allowance and may miss errors.')
+        if st.button('Review evidence and disagreements',disabled=busy or not (p['turns'] or p['versions'])):run('Peer')
+        if p.get('peer'):
+            if p['peer_at']!=[len(p['turns']),len(p['versions'])]:st.warning('This review predates your latest changes.')
+            if conflicts(p):st.caption('Open Mind Map to inspect paired claims and their sources.')
+            for line in p['peer'].splitlines():
+                if line.lstrip(' -*').startswith('CONFLICT') and line.count('|')==4:
+                    _,issue,a,b,check=line.split('|')
+                    st.text(issue)
+                    left,right=st.columns(2)
+                    left.info(a)
+                    right.warning(b)
+                    st.text(check)
+                else:st.text(line)
+            from exports import ids
+            for n in ids(p['peer']):
+                a=p['sources'].get(n)
+                if a and not a['excluded']:
+                    st.text('['+n+'] '+a['title'])
+                    st.text(a['text'][:480])
+
+def revise(st,p,v,idx,busy,run,desk,commit):
+    parts=paragraphs(v['text'])
+    if not parts:return
+    key='rev'+p['id']+str(idx)+'_'
+    with st.expander('Review each paragraph',expanded=p.get('guided',False)):
+        st.caption('Work through the draft in order. Keep the numbered citations while editing. Each saved change creates a version.')
+        number=st.number_input('Paragraph',1,len(parts),min(len(parts),p.get('cursor',1)),key=key+'number')
+        m=parts[number-1]
+        text=st.text_area('Edit or add your perspective',m[0],height=175,key=key+str(number))
+        note=st.text_input('Optional direction for the AI',placeholder='Simplify the language or compare the two sources',key=key+'note'+str(number))
+        if st.button('Suggest a revision',disabled=busy):
+            if not text.strip():raise Stop('Enter a paragraph first.')
+            run('Refine',dict(index=idx,number=number,text=text,instruction=note))
+        suggestion=p.get('suggestion',{})
+        same=suggestion.get('index')==idx and suggestion.get('number')==number and suggestion.get('text')==text
+        if same:st.text(suggestion['result'])
+        accept=same and st.button('Accept AI revision',disabled=busy)
+        if accept or st.button('Save paragraph and continue',disabled=busy):
+            replacement=suggestion['result'] if accept else text.strip()
+            if not replacement:raise Stop('Enter a paragraph first.')
+            desk.version(p,v['text'][:m.start()]+replacement+v['text'][m.end():],True)
+            p.pop('pending',None)
+            p.pop('suggestion',None)
+            p['cursor']=number+1 if number<len(parts) else 1
+            p['guided']=number<len(parts)
+            commit(p)

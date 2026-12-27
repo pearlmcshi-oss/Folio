@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:14px system-ui;color:#193a39;--paper:#fbfcfa;--dot:#dfe7e5;--box:white}
+body.dark{color:#effafa;--paper:#122223;--dot:#274042;--box:#1e3235}
+main{border:1px solid var(--dot);border-radius:16px;overflow:hidden;background:var(--paper)}
+header,footer{display:flex;align-items:center;gap:5px;padding:10px 14px;flex-wrap:wrap}
+header{border-bottom:1px solid var(--dot)}
+strong{margin-right:auto}
+button{font:600 14px system-ui;border:1px solid var(--dot);background:var(--box);color:inherit;border-radius:8px;min-width:34px;height:34px;cursor:pointer}
+button:hover,button:focus-visible{border-color:#239887}
+output{min-width:45px;text-align:center;font-size:12px}
+svg{width:100%;height:480px;display:block;background:radial-gradient(var(--dot) 1px,transparent 1px) 0 0/18px 18px;touch-action:none;cursor:grab;user-select:none}
+svg:active{cursor:grabbing}
+g[role]{cursor:pointer;outline:none}
+g[role]:hover rect,g[role]:focus rect{stroke-width:3}
+footer{font-size:12px;border-top:1px solid var(--dot)}
+@media(max-width:450px){header{padding:8px}strong{display:none}svg{height:400px}}
+</style>
+<main>
+<header><strong>Mind map</strong><button id="minus" aria-label="Zoom out">−</button><output></output><button id="plus" aria-label="Zoom in">+</button><button id="fit">Fit</button><button id="detail">Focus</button><button id="toggle">Overview</button></header>
+<svg aria-label="Research branches"><g id="world"></g></svg>
+<footer>Drag to pan · Select a branch to see evidence below</footer>
+</main>
+<script>
+const $=s=>document.querySelector(s), svg=$('svg'),world=$('#world')
+const send=(type,data={})=>parent.postMessage({isStreamlitMessage:true,type:'streamlit:'+type,...data},'*')
+const resize=()=>send('setFrameHeight',{height:$('main').offsetHeight+2})
+const ctx=document.createElement('canvas').getContext('2d')
+let root,nodes,signature,selected,overview=false,scale=1,x=0,y=0,drag
+function element(parent,tag,props,text){
+  const el=document.createElementNS(svg.namespaceURI,tag)
+  for(const [key,value] of Object.entries(props))el.setAttribute(key,value)
+  if(text!==undefined)el.textContent=text
+  parent.append(el)
+  return el
+}
+function measure(n){
+  n.font=n===root?'700 17px system-ui':n.level===1?'650 15px system-ui':'500 14px system-ui'
+  ctx.font=n.font
+  const width=s=>ctx.measureText(s).width,limit=n===root?200:170
+  let line=''
+  n.lines=[]
+  for(const word of n.title.split(/\s+/)){
+    if(line && width(line+' '+word)>limit){n.lines.push(line);line=''}
+    if(line)line+=' '
+    for(const c of word){
+      if(width(line+c)>limit){n.lines.push(line);line=''}
+      line+=c
+    }
+  }
+  n.lines.push(line)
+  n.w=Math.max(...n.lines.map(width))+32
+  n.h=n.lines.length*20+(n===root?28:18)
+  n.span=Math.max(n.h+24,n.children.reduce((s,c)=>s+measure(c),0))
+  return n.span
+}
+function layout(){
+  const palette=['#128a77','#8061da','#d48323','#d65b79','#268dd3','#829725']
+  const sides=[[],[]],sizes=[0,0]
+  root.x=root.y=0
+  measure(root)
+  root.children.forEach((n,i)=>{
+    const side=sizes[0]<=sizes[1]?0:1
+    n.color=palette[i%palette.length]
+    sides[side].push(n)
+    sizes[side]+=overview? n.h+24:n.span
+  })
+  function place(parent,children,dir,total){
+    let top=parent.y-total/2
+    for(const n of children){
+      const span=overview?n.h+24:n.span
+      n.x=parent.x+dir*(parent.w/2+(parent===root?75:45)+n.w/2)
+      n.y=top+span/2
+      n.color=parent.color||n.color
+      top+=span
+      if(!overview)place(n,n.children,dir,span)
+    }
+  }
+  sides.forEach((list,i)=>place(root,list,i?-1:1,sizes[i]))
+}
+function transform(){
+  world.setAttribute('transform','translate('+x+' '+y+') scale('+scale+')')
+  $('output').textContent=Math.round(scale*100)+'%'
+}
+function center(cx,cy,z){
+  scale=z;x=svg.clientWidth/2-cx*z;y=svg.clientHeight/2-cy*z;transform()
+}
+function fit(){
+  if(!root)return
+  const b=world.getBBox()
+  center(b.x+b.width/2,b.y+b.height/2,Math.min(1.25,svg.clientWidth/(b.width+60),svg.clientHeight/(b.height+55)))
+}
+function draw(){
+  layout()
+  world.replaceChildren()
+  const visible=[root,...nodes.filter(n=>!overview||n.level===1)]
+  for(const n of visible.slice(1)){
+    const p=n.parent,d=Math.sign(n.x-p.x),a=p.x+d*p.w/2,b=n.x-d*n.w/2,m=(a+b)/2
+    element(world,'path',{d:['M',a,p.y,'C',m,p.y,m,n.y,b,n.y].join(' '),stroke:n.color,'stroke-width':n.level===1?3:2,fill:'none'})
+  }
+  for(const n of visible){
+    const active=n.index===selected, color=n.color||'#10685c'
+    const g=element(world,'g',{transform:'translate('+n.x+' '+n.y+')',role:'button',tabindex:0,'aria-label':n.title,'aria-pressed':active})
+    element(g,'title',{},n===root?'Fit map':n.title+' · '+n.count+' linked sources')
+    const box={x:-n.w/2,y:-n.h/2,width:n.w,height:n.h,rx:n===root?16:10}
+    element(g,'rect',{...box,fill:n===root?color:'var(--box)',stroke:color,'stroke-width':active?3:n.level===1?1.6:0.8})
+    if(n!==root)element(g,'rect',{...box,fill:color,opacity:active?0.21:n.level===1?0.1:0.02})
+    n.lines.forEach((line,i)=>element(g,'text',{y:(i-(n.lines.length-1)/2)*20+5,'text-anchor':'middle',style:'font:'+n.font,fill:n===root?'white':'currentColor'},line))
+    function choose(){
+      if(n===root)return fit()
+      selected=n.index
+      draw()
+      send('setComponentValue',{value:{index:selected,time:Date.now()},dataType:'json'})
+    }
+    g.onclick=()=>{if(!drag?.moved)choose()}
+    g.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();choose()}}
+  }
+}
+function zoom(by,cx=svg.clientWidth/2,cy=svg.clientHeight/2){
+  const z=Math.min(4,Math.max(.025,scale*by))
+  x=cx-(cx-x)*z/scale;y=cy-(cy-y)*z/scale;scale=z;transform()
+}
+$('#fit').onclick=fit
+$('#plus').onclick=()=>zoom(1.25)
+$('#minus').onclick=()=>zoom(.8)
+$('#detail').onclick=()=>{
+  const n=nodes[selected]
+  if(overview&&n.level>1)toggle()
+  center(n.x,n.y,Math.min(1.15,svg.clientWidth/(n.w+40)))
+}
+function toggle(){
+  overview=!overview
+  $('#toggle').textContent=overview?'Expand all':'Overview'
+  draw();fit()
+}
+$('#toggle').onclick=toggle
+svg.onwheel=e=>{
+  if(!e.ctrlKey&&!e.metaKey)return
+  e.preventDefault()
+  const b=svg.getBoundingClientRect()
+  zoom(e.deltaY>0?.88:1.14,e.clientX-b.left,e.clientY-b.top)
+}
+svg.onpointerdown=e=>{
+  drag={px:e.clientX,py:e.clientY,x,y}
+  e.target.setPointerCapture(e.pointerId)
+}
+svg.onpointermove=e=>{
+  if(!drag||!e.buttons)return
+  const dx=e.clientX-drag.px,dy=e.clientY-drag.py
+  if(Math.hypot(dx,dy)>4)drag.moved=true
+  if(drag.moved){x=drag.x+dx;y=drag.y+dy;transform()}
+}
+window.addEventListener('message',e=>{
+  if(e.source!==parent||e.data.type!=='streamlit:render')return
+  const a=e.data.args,key=JSON.stringify([a.topic,a.rows])
+  document.body.classList.toggle('dark',e.data.theme?.base==='dark')
+  const changed=signature!==key
+  if(changed){
+    signature=key
+    root={title:a.topic,children:[],level:0,depth:-1}
+    const stack=[root]
+    nodes=a.rows.map((row,index)=>{
+      while(stack.at(-1).depth>=row.depth)stack.pop()
+      const parent=stack.at(-1)
+      const n={...row,index,parent,level:parent.level+1,children:[]}
+      parent.children.push(n);stack.push(n)
+      return n
+    })
+  }
+  const selectionChanged=selected!==a.selected
+  selected=a.selected
+  if(selectionChanged&&overview&&nodes[selected].level>1)toggle()
+  draw();if(changed)fit();resize()
+})
+new ResizeObserver(()=>{fit();resize()}).observe(svg)
+send('componentReady',{apiVersion:1})
+</script></html>
