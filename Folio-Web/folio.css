@@ -216,3 +216,9 @@ h1,h2{font-family:Georgia,serif!important;font-weight:500!important;letter-spaci
 .recall-row:nth-of-type(4){font-weight:700}
 .recall-row b{text-align:right}
 @media(max-width:600px){.study-results{gap:8px}.study-results>div,.recall-chart{padding:12px}.study-results strong{display:block;font-size:32px}.recall-row{grid-template-columns:100px 1fr 52px;gap:6px;font-size:13px}}
+
+.rating-line{display:flex;justify-content:space-between;gap:8px;margin:14px 0 5px;font-size:14px;font-variant-numeric:tabular-nums}
+.rating-track{background:var(--edge);border-radius:7px}
+.rating-track i{display:block;height:13px;border-radius:7px;background:#639e90}
+.rating-track:last-child i{background:#bf405a}
+@media(max-width:600px){.study-results{grid-template-columns:1fr}}

@@ -28,38 +28,48 @@ def diagram(st,filename,caption):
 
 def findings(st):
     """Public tour shared by the signed-out welcome screen and Home."""
-    st.subheader('What changes when the AI asks follow-up questions?')
-    st.write('Ask about the Winter Olympics opening ceremony and you might start with when and where it happened. An event planner might ask how athletes got there. An answer about the parade of nations could lead to a new question about who marched first.')
-    st.caption('Use the full-screen control on a diagram for a closer look.')
-    diagram(st,'storm-comparison.png','Three ways to ask about the Olympics and six ways to generate a research outline.')
-    st.markdown('In Stanford’s GPT-4 study, STORM covered **45.91%** of the named people, places and other entities in human-written headings. Direct generation covered **34.78%**. This measure looks at outline coverage, not factual accuracy.')
-    st.write('Reviewers also rated a larger share of STORM articles as well organised and broad in coverage. Compared with an outline-driven retrieval baseline, the differences were 25 percentage points for organisation and 10 for coverage.')
-    with st.expander('Compare all six outline scores'):
-        st.markdown("""| Method | Heading entity recall |
-|---|---:|
-| Direct generation | 34.78% |
-| Retrieval (RAG) | 42.38% |
-| Expanded retrieval | 43.53% |
-| **STORM** | **45.91%** |
-| STORM without perspectives | 42.70% |
-| STORM without conversation | 39.30% |""")
-    st.caption('The chart starts at 34%. These are research results for STORM, not performance estimates for Folio or Co-STORM.')
+    st.subheader('Why research from several perspectives?')
+    st.write('A practitioner asks how an idea works in practice. A sceptic asks what could go wrong. An economist asks who pays. Together, their questions can reveal gaps before the writing starts.')
+    st.write('Stanford asked experienced Wikipedia editors to compare articles on 20 topics. Each pair had two reviewers. The bars show how often editors gave a score of at least 4 out of 7.')
+    cards=[]
+    for metric,baseline,storm in [('Organisation',45,70),('Coverage',57.5,67.5)]:
+        rows=''.join(f'<div class="rating-line"><span>{method}</span><b>{rate}%</b></div><div class="rating-track"><i style="width:{rate}%"></i></div>'
+                     for method,rate in [('Outline + retrieval',baseline),('STORM',storm)])
+        cards.append(f'<div><b>{metric}</b>{rows}</div>')
+    st.html('<div class="study-results">'+''.join(cards)+'</div>')
+    st.caption('The comparison used an outline-driven retrieval system (oRAG). The organisation difference was statistically significant. The coverage difference was less certain. These results describe the study, not a performance guarantee for Folio.')
+    st.markdown('[Stanford’s evaluation · Table 6](https://arxiv.org/html/2402.14207v1#S5.T6)')
+    st.subheader('What follow-up questions add')
+    st.write('The researchers checked how many named entities from reference section headings appeared in each generated outline. Higher recall means the outline covered more of those names.')
+    rows=[('Direct generation',34.78),('Retrieval (RAG)',42.38),('Expanded retrieval',43.53),
+          ('STORM',45.91),('Without perspectives',42.70),('Without conversation',39.30)]
+    bars=''.join(f'<div class="recall-row"><span>{name}</span><div><i style="width:{value*2}%"></i></div><b>{value:.2f}%</b></div>' for name,value in rows)
+    st.html(f'<div class="recall-chart"><b>Heading entity recall · GPT-4</b>{bars}<small>Scale from 0% to 50%</small></div>')
     st.markdown('[Read the STORM study](https://aclanthology.org/2024.naacl-long.347/) · [See the outline comparison in Table 3](https://arxiv.org/html/2402.14207v1#S4.T3)')
-    st.subheader('From a question to a cited report')
-    st.write('STORM lets you follow interviews and review an outline before drafting. Co-STORM lets you join a moderated discussion and steer it with your own questions.')
-    overview,article,discussion,review=st.tabs(['Overview','Interviews','Round table','Review'])
-    with overview:
-        st.write('Follow the upper path to see how interviews inform an article. The lower path shows where you can join the conversation.')
-        diagram(st,'storm-overview.png','Stanford’s illustration of STORM and Co-STORM. The controls shown are part of the original screenshot.')
-    with article:
-        st.write('Each writer approaches the topic from a different perspective. An expert searches for evidence and responds. The writers use what they learn to refine the outline.')
+    with st.container(border=True):
+        st.markdown('**One topic, three ways to ask** · 2022 Winter Olympics opening ceremony')
+        direct,planner,follow=st.tabs(['Direct question','Event planner','Follow-up'])
+        direct.write('When and where did the opening ceremony take place?')
+        planner.write('How did organisers get athletes to the ceremony, and how much did transport cost?')
+        follow.write('The answer mentions athletes marching in the parade of nations. How did organisers decide which team marched first?')
+    st.subheader('Two ways to explore a question')
+    a,b=st.columns(2)
+    with a:
+        st.markdown('**STORM · Write an article**')
+        st.write('Follow interviews from different perspectives. Review the outline, check sources and refine the draft paragraph by paragraph.')
         diagram(st,'storm-outline.png','STORM · Follow the numbered steps from topic selection to the revised outline.')
-    with discussion:
-        st.write('In this AlphaFold 3 example, the user asks about applications. The moderator draws out another question, and the mind map tracks the subjects covered so far.')
-        diagram(st,'costorm-map.jpg','Co-STORM · The discussion and mind map evolve together as participants take turns.')
-    with review:
-        st.write('Try looking at a claim through five different roles. Where do they disagree? Compare their sources, check for missing evidence and decide what to revise.')
-        diagram(st,'research-review.png','Example review workflow. The grade and time estimates in this illustration are illustrative, not measured Folio results.')
+    with b:
+        st.markdown('**Co-STORM · Join a round table**')
+        st.write('Choose a panel, listen to the discussion or ask a follow-up. Compare claims on the mind map and request a cited report.')
+        diagram(st,'costorm-map.jpg','Co-STORM · A question about AlphaFold 3 guides the panel and updates the mind map.')
+    st.caption('Use the full-screen control on either diagram for a closer look.')
+    with st.expander('Compare the two workflows'):
+        st.write('Follow the upper path for an article based on interviews. The lower path shows where you can join the conversation and steer the report.')
+        diagram(st,'storm-overview.png','Stanford’s overview of STORM and Co-STORM.')
+    with st.expander('How to check a draft from five perspectives'):
+        for role,question in [('Practitioner','Would this work in everyday use?'),('Academic','Does the method support the conclusion?'),('Sceptic','Which sources disagree, and why?'),('Economist','Who gains, and what resources does it take?'),('Historian','What changed since earlier attempts?')]:
+            st.markdown(f'**{role}** · {question}')
+        st.write('Compare conflicting claims on the mind map. Check whether the sources studied different groups, dates or conditions. Build the outline around what the evidence supports, then review the original sources and flag unresolved questions before publishing.')
 
 def rating(topic):
     words=set(re.findall(r'\w+',topic.lower()))
