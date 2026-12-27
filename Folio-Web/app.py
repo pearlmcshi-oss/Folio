@@ -16,8 +16,9 @@ st.html('<style>'+Path(__file__).with_name('folio.css').read_text(encoding='utf8
 desk.authenticate()
 for key in list(S):
     if key.startswith('cfg_'):S[key]=S[key]
-S.setdefault('studio',st.query_params.get('studio','storm'))
-S.setdefault('page',st.query_params.get('project','New Session'))
+entry=st.query_params.get('studio','home')
+S.setdefault('studio','storm' if entry=='home' else entry)
+S.setdefault('page',st.query_params.get('project','Home' if entry=='home' else 'New Session'))
 def studio_page(mode):
     S.studio=mode
     S.cfg_kind={'storm':'Write an article','costorm':'Explore with experts'}.get(mode,'Write an article')
@@ -34,7 +35,8 @@ def go(where):
         st.query_params.project=where
     else:
         st.query_params.clear()
-        if S.studio:st.query_params.studio=S.studio
+        if where=='Home':st.query_params.studio='home'
+        elif S.studio:st.query_params.studio=S.studio
     st.rerun()
 def commit(p):
     desk.save(p)
@@ -141,18 +143,30 @@ def support():
         st.markdown('[pearl.mc.shi@gmail.com](mailto:pearl.mc.shi@gmail.com?subject=Folio%20support)')
         st.caption('If something went wrong, tell us what you tried and what happened. Please leave out passwords, API keys and private documents.')
 
+def navigation(active):
+    tabs=[('home','Home','home'),('articles','My Articles','library_books'),
+          ('storm','Create New Article','search'),('costorm','Co-STORM','forum'),('support','Support','mail')]
+    with st.container(key='studio_nav'):
+        for col,(mode,title,icon) in zip(st.columns([1,1.3,1.75,1.25,1.05],gap='small'),tabs):
+            if col.button(title,key='nav_'+mode,type='primary' if mode==active else 'secondary',
+                          icon=f':material/{icon}:',use_container_width=True):
+                if mode=='home':go('Home')
+                if mode=='support':go('Support')
+                studio_page(mode)
+
 def home():
+    navigation('home')
+    study.intro(st,False)
+    study.findings(st)
+
+def new_session():
     if S.studio in ('storm','costorm','articles'):
-        with st.container(key='studio_nav'):
-            for col,(mode,title,icon) in zip(st.columns([1,1.55,1,.9]),[
-                ('articles','My Articles','home'),('storm','Create New Article','search'),('costorm','Co-STORM','forum'),('support','Support','mail')]):
-                if col.button(title,type='primary' if mode==S.studio else 'secondary',icon=f':material/{icon}:',use_container_width=True):
-                    if mode=='support':go('Support')
-                    studio_page(mode)
+        navigation(S.studio)
         if S.studio=='articles':return gallery()
         co=S.studio=='costorm'
         search_only=False
-        study.intro(st,co)
+        if co:study.intro(st,True)
+        else:st.title('Create a new article')
         with st.container(key='studio_topic',border=True):
             topic=st.text_area('What topic would you like to explore?' if co else 'What topic would you like to research in depth?',key='cfg_topic',height=105)
             if topic.strip():st.info(study.rating(topic))
@@ -609,7 +623,7 @@ def workspace(p,j):
     failed=p.get('outcome')=='error' or p['status'].startswith(('Ollama ·','LM Studio ·','Worker stopped','Interrupted ·','Job limit reached'))
     with st.container(key='studio_nav'):
         library_button,new_button=st.columns(2)
-    if library_button.button('My Articles',icon=':material/home:'):
+    if library_button.button('My Articles',icon=':material/library_books:'):
         if S.studio:studio_page('articles')
         go('My Library')
     if new_button.button('Create New Article',icon=':material/search:',type='primary',use_container_width=True):new_topic(False)
@@ -777,8 +791,11 @@ with st.sidebar:
     if st.button('Sign out',icon=':material/logout:'):
         S.clear()
         st.logout()
-    if st.button('Home',icon=':material/home:',use_container_width=True):studio_page('storm')
+    if st.button('Home',icon=':material/home:',type='primary' if S.page=='Home' else 'secondary',use_container_width=True):go('Home')
     for page,icon in [('New Session','add_circle'),('Discover','explore'),('My Library','bookmarks'),('Source Library','bookmark'),('Settings & Help','tune'),('Support','contact_support')]:
+        if page=='New Session' and S.studio=='articles':
+            if st.button(page,icon=':material/add_circle:',use_container_width=True):studio_page('storm')
+            continue
         if st.button(page,icon=':material/'+icon+':',use_container_width=True,type='primary' if S.page==page else 'secondary'):go(page)
     st.divider()
     if st.button('Full research desk' if S.studio else 'STORM & Co-STORM',icon=':material/apps:',use_container_width=True):studio_page('' if S.studio else 'storm')
@@ -790,7 +807,8 @@ with st.sidebar:
     st.divider()
     st.html('<div class="folio-note">Saved in your Folio library<br>Built with <a href="https://github.com/stanford-oval/storm" target="_blank" rel="noopener noreferrer">STORM & Co-STORM</a><br>Independent of Stanford.</div>')
 try:
-    if S.page=='New Session':home()
+    if S.page=='Home':home()
+    elif S.page=='New Session':new_session()
     elif S.page=='Discover':discover()
     elif S.page=='My Library':library()
     elif S.page=='Source Library':source_library()

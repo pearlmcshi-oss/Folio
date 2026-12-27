@@ -150,7 +150,7 @@ h1,h2{font-family:Georgia,serif!important;font-weight:500!important;letter-spaci
 .stApp [data-testid=stExpander] details>summary :is(p,span,div){color:inherit!important;-webkit-text-fill-color:currentColor!important}
 .stApp [data-testid=stSidebar] [data-baseweb=select] svg{fill:var(--ink)!important}
 .stApp .stMain [data-testid=stChatMessage] [data-testid=stText] :is(div,pre){font:16px/1.65 system-ui,sans-serif;white-space:pre-wrap}
-.st-key-studio_nav{margin:1.25rem auto 1rem;max-width:800px}
+.st-key-studio_nav{margin:1.25rem auto 1rem;max-width:940px}
 .stApp .stMain .st-key-studio_nav .stButton button[kind=primary]{background:#c42252!important;border-color:#c42252!important;color:white!important}
 .stApp .stMain .st-key-studio_nav .stButton button[kind=primary]:hover{background:#9a193e!important}
 .st-key-studio_topic{max-width:680px;margin:1rem auto;padding:1.4rem;border-radius:16px}
@@ -204,3 +204,15 @@ h1,h2{font-family:Georgia,serif!important;font-weight:500!important;letter-spaci
 .stApp [data-testid=stChatMessage] {border-left:3px solid #b09052}
 .stApp [data-testid=stChatMessage] [data-testid=stCaptionContainer] p{font:600 16px Georgia,serif;color:var(--leaf)}
 @media(max-width:570px){.manuscript{grid-template-columns:1fr}.manuscript img{height:105px;border:0;object-position:50% 45%}}
+
+.study-results{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
+.study-results>div,.recall-chart{padding:20px 24px;background:var(--rail);color:var(--ink);border:1px solid var(--edge);border-radius:14px}
+.study-results>div{border-top:3px double #b09052}
+.study-results strong{font:600 42px Georgia,serif;color:var(--leaf);margin-right:6px}
+.recall-row{display:grid;grid-template-columns:175px 1fr 60px;align-items:center;gap:14px;font-size:14px;margin:13px 0;font-variant-numeric:tabular-nums}
+.recall-row>div{background:var(--edge);border-radius:6px}
+.recall-row i{display:block;height:12px;background:#639e90;border-radius:6px}
+.recall-row:nth-of-type(4) i{background:#bf405a}
+.recall-row:nth-of-type(4){font-weight:700}
+.recall-row b{text-align:right}
+@media(max-width:600px){.study-results{gap:8px}.study-results>div,.recall-chart{padding:12px}.study-results strong{display:block;font-size:32px}.recall-row{grid-template-columns:100px 1fr 52px;gap:6px;font-size:13px}}

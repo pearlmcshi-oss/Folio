@@ -16,14 +16,32 @@ def intro(st,co):
     title='Co-STORM' if co else 'Folio'
     sub='Invite specialists, listen to their discussion or take a turn yourself! 😎' if co else 'Explore a question from several perspectives and build a cited article.'
     st.html(f'<div class="manuscript"><div><small>{"THE ROUND TABLE" if co else "RESEARCH LIBRARY"}</small><h1>{title}</h1><p>{sub}</p></div><img alt="{alt}" src="data:image/{mime};base64,{art}"></div>')
-    with st.expander('How STORM and Co-STORM work'):
-        st.write('STORM explores a topic through interviews. Each perspective asks questions, reads evidence and follows up. The interviews inform an outline and a cited article.')
-        st.write('Co-STORM brings the perspectives into one moderated conversation. You can observe, join the discussion and request a report.')
-        a,b=st.columns(2)
-        a.metric('Organisation preference margin','25 percentage points')
-        b.metric('Coverage preference margin','10 percentage points')
-        st.caption('Stanford’s STORM evaluation against an outline-driven retrieval baseline. These figures describe STORM in that study and do not measure Folio or Co-STORM.')
-        st.markdown('[STORM study](https://aclanthology.org/2024.naacl-long.347/)' + (' · [Round Table artwork, public domain](https://commons.wikimedia.org/wiki/File:Apparition_saint_graal.jpg)' if co else ''))
+    if co:
+        st.caption('[Round Table artwork, public domain](https://commons.wikimedia.org/wiki/File:Apparition_saint_graal.jpg)')
+
+def findings(st):
+    st.subheader('Why research from several perspectives?')
+    st.write('In Stanford’s study, reviewers compared STORM articles with articles written using an outline and retrieved sources. More STORM articles were judged well organised and broad in coverage.')
+    st.html("""
+    <div class="study-results">
+      <div><strong>+25</strong> percentage points<br><b>Organisation</b></div>
+      <div><strong>+10</strong> percentage points<br><b>Coverage</b></div>
+    </div>""")
+    st.caption('These results describe Stanford’s STORM evaluation. Folio and Co-STORM were not measured in this comparison.')
+    st.subheader('What follow-up questions add')
+    st.write('The researchers checked how many named entities from reference section headings appeared in each generated outline. Higher recall means the outline covered more of those names.')
+    # GPT-4 results from Table 3, in the order shown in the supplied figure.
+    rows=[('Direct generation',34.78),('Retrieval (RAG)',42.38),('Expanded retrieval',43.53),
+          ('STORM',45.91),('Without perspectives',42.70),('Without conversation',39.30)]
+    bars=''.join(f'<div class="recall-row"><span>{name}</span><div><i style="width:{value*2}%"></i></div><b>{value:.2f}%</b></div>' for name,value in rows)
+    st.html(f'<div class="recall-chart"><b>Heading entity recall · GPT-4</b>{bars}<small>Scale from 0% to 50%</small></div>')
+    st.markdown('[Read the STORM study](https://aclanthology.org/2024.naacl-long.347/) · [See the outline comparison in Table 3](https://arxiv.org/html/2402.14207v1#S4.T3)')
+    st.subheader('Two ways to explore a question')
+    a,b=st.columns(2)
+    a.markdown('**STORM · Write an article**')
+    a.write('Follow interviews from different perspectives. Review the outline, check sources and refine the draft paragraph by paragraph.')
+    b.markdown('**Co-STORM · Join a round table**')
+    b.write('Choose a panel, listen to the discussion or ask a follow-up. Compare claims on the mind map and request a cited report.')
 
 def rating(topic):
     words=set(re.findall(r'\w+',topic.lower()))
