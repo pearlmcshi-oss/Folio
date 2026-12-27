@@ -14,7 +14,7 @@ def intro(st,co):
         filename,mime,alt='home.webp','webp','Anatomical study of a fetus in the womb with handwritten notes'
     art=base64.b64encode(Path(__file__).with_name(filename).read_bytes()).decode()
     title='Co-STORM' if co else 'Folio'
-    sub='Invite specialists, listen to their discussion or take a turn yourself.' if co else 'Explore a question from several perspectives and build a cited article.'
+    sub='Invite specialists, listen to their discussion or take a turn yourself! 😎' if co else 'Explore a question from several perspectives and build a cited article.'
     st.html(f'<div class="manuscript"><div><small>{"THE ROUND TABLE" if co else "RESEARCH LIBRARY"}</small><h1>{title}</h1><p>{sub}</p></div><img alt="{alt}" src="data:image/{mime};base64,{art}"></div>')
     with st.expander('How STORM and Co-STORM work'):
         st.write('STORM explores a topic through interviews. Each perspective asks questions, reads evidence and follows up. The interviews inform an outline and a cited article.')

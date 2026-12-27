@@ -9,7 +9,7 @@ from exports import readable,export,FORMATS,sections,issues,ids
 from search import safe,on_topic,subject_score,source_digest
 
 st.set_page_config(page_title='Folio · Research desk',page_icon='◩',layout='wide')
-import web_ui
+import web_ui,study,ingest
 from pathlib import Path
 st.html(web_ui.styles())
 st.html('<style>'+Path(__file__).with_name('folio.css').read_text(encoding='utf8')+'</style>')
@@ -113,7 +113,7 @@ def gallery():
 def persona_picker(topic,key,members=(),busy=False):
     options=panel.choices(topic,members)
     names=[n for n,_ in options]
-    selected=st.multiselect('Personas',names,default=[n for n,_ in members],key=key,
+    selected=st.multiselect('Personas',names,default=[n for n,_ in members] if members else None,key=key,
         accept_new_options=True,max_selections=panel.MAX_PERSONAS,disabled=busy,
         placeholder='Automatic · select or type a role')
     st.caption(f'{len(selected)} of 5 selected · You and the moderator do not count. Leave blank for automatic selection.' if not members
@@ -122,21 +122,42 @@ def persona_picker(topic,key,members=(),busy=False):
         if n in selected:st.caption('**'+label(n)+'** · '+label(d))
     return '\n'.join(selected)
 
+def panel_builder(topic,co):
+    with st.expander('Who sits at the Round Table?' if co else 'Choose brainstorming personas',expanded=co,icon=':material/groups:'):
+        standard=[n for n,_ in panel.DEFAULT_ROLES]
+        suggestions=[n for n,_ in panel.choices(topic) if n not in standard][:5]
+        st.caption('Standard panel · '+', '.join(standard))
+        a,b,c=st.columns(3)
+        if a.button('Standard five'):S.cfg_personas=standard
+        if b.button('Topic specialists',disabled=not suggestions):S.cfg_personas=suggestions
+        if c.button('Automatic'):S.cfg_personas=[]
+        if suggestions:st.caption('Suggested for this topic · '+', '.join(suggestions))
+        return persona_picker(topic,'cfg_personas')
+
+def support():
+    st.title('Contact us')
+    with st.container(border=True):
+        st.write('Tell us if you have any suggestions or ran into any difficulties!')
+        st.markdown('[pearl.mc.shi@gmail.com](mailto:pearl.mc.shi@gmail.com?subject=Folio%20support)')
+        st.caption('If something went wrong, tell us what you tried and what happened. Please leave out passwords, API keys and private documents.')
+
 def home():
     if S.studio in ('storm','costorm','articles'):
         with st.container(key='studio_nav'):
-            for col,(mode,title,icon) in zip(st.columns([1,1.45,1]),[
-                ('articles','My Articles','home'),('storm','Create New Article','search'),('costorm','Co-STORM','forum')]):
+            for col,(mode,title,icon) in zip(st.columns([1,1.55,1,.9]),[
+                ('articles','My Articles','home'),('storm','Create New Article','search'),('costorm','Co-STORM','forum'),('support','Support','mail')]):
                 if col.button(title,type='primary' if mode==S.studio else 'secondary',icon=f':material/{icon}:',use_container_width=True):
+                    if mode=='support':go('Support')
                     studio_page(mode)
         if S.studio=='articles':return gallery()
         co=S.studio=='costorm'
         search_only=False
-        if co:
-            st.title('Co-STORM')
-            st.caption('Explore a topic with AI experts, web sources and a shared knowledge map.')
+        study.intro(st,co)
         with st.container(key='studio_topic',border=True):
             topic=st.text_area('What topic would you like to explore?' if co else 'What topic would you like to research in depth?',key='cfg_topic',height=105)
+            if topic.strip():st.info(study.rating(topic))
+            role_text=panel_builder(topic,co)
+            options_slot=st.container()
             review=False if co else writing_choice()
             start=st.button('Start Co-STORM' if co else 'Research',type='primary')
             if not co:
@@ -154,20 +175,38 @@ def home():
             mode=modes.radio('Mode',['Write an article','Explore with experts','Find sources'],horizontal=True,label_visibility='collapsed',key='cfg_kind')
             co=mode=='Explore with experts'
             search_only=mode=='Find sources'
+            if topic.strip():st.caption(study.rating(topic))
             review=writing_choice() if not co and not search_only else False
             start=submit.button('Search sources' if search_only else 'Start Roundtable' if co else 'Generate Outline' if review else 'Generate Article',type='primary',use_container_width=True,icon=':material/arrow_forward:')
-        if co:st.caption('Co-STORM · Join a panel of AI experts, add your perspective and generate a collaborative report.')
+        if co:st.caption('Co-STORM · Join a panel of AI experts, add your perspective and generate a collaborative report! 😎')
 
     with st.container(key='options'):
         status=st.container()
         with st.expander('Research settings',icon=':material/tune:'):
             c,keys=setup(summary=status,search_only=search_only)
-    role_text=''
+    if S.studio not in ('storm','costorm'):
+        role_text='' if search_only else panel_builder(topic,co)
+        options_slot=st.container()
+    preferences={}
+    selected=[]
+    library_only=False
     if not search_only:
-        with st.expander('Choose discussion personas' if co else 'Choose brainstorming personas',icon=':material/groups:'):
-            role_text=persona_picker(topic,'cfg_personas')
+        with options_slot:
+            with st.expander('Sources, citations and writing preferences',expanded=bool(S.get('cfg_use_library'))):
+                if st.checkbox('Use sources from my library',key='cfg_use_library'):
+                    rows={a['id']:a for a in desk.saved_sources() if a.get('text')}
+                    selected=[rows[i] for i in st.multiselect('Attach saved sources',list(rows),format_func=lambda i:rows[i]['title'],max_selections=5)]
+                    if st.button('Add sources in Source Library'):go('Source Library')
+                    library_only=st.checkbox('Use only the selected sources for evidence')
+                    st.caption('Selected excerpts go to the chosen AI providers. They can influence search queries when web search is enabled.')
+                preferences=study.preferences(st,{},'cfg_format')
+                preferences['standard']=st.selectbox('Document structure',['Smart headings','Standard headings (IMRaD)'],key='cfg_structure').startswith('Standard')
+                preferences['guided']=st.checkbox('Guide me through each paragraph after drafting',key='cfg_guided')
+            if c['chat']=='Folio Lite' and len(role_text.splitlines())>2:
+                st.warning('Lite uses the first two roles. Switch provider to use all five.')
     c['review']=review
     if S.studio=='storm' and search_only:
+        role_text=''
         c.update(free=True,mode='General Web',sources=['DuckDuckGo'],multi=False,
                  public_fallbacks=True,email='',domains='',start='',end='',wiki='en')
         keys={}
@@ -177,6 +216,9 @@ def home():
         try:
             check(c,keys,'Search' if search_only else 'Run')
             p=desk.new(topic.strip(),co)
+            if library_only and not selected:raise Stop('Select at least one saved source first.')
+            p.update(preferences,library_only=library_only)
+            if selected:study.attach(p,selected)
             if role_text:p['panel']=panel.parse_roles(role_text,panel.choices(p['topic']))
             if search_only:p['source_first']=True
             desk.launch(p,c,{s:keys[s] for s in order(c) if s in keys} if search_only else keys,'Search' if search_only else 'Start')
@@ -227,18 +269,37 @@ def bookmark_button(p,i,tag):
 
 def source_library():
     st.title('Source Library')
+    ingest.upload(st,desk)
+    ingest.advanced(st,desk)
+    st.subheader('Your saved sources')
     rows=desk.saved_sources()
+    if rows:
+        if st.button('Start with saved sources'):
+            S.cfg_use_library=True
+            studio_page('costorm' if S.studio=='costorm' else 'storm')
     S.saved_urls={a['url'] for a in rows}
     if not rows:
         st.info('Open Sources in any project and choose Save source. Your bookmarks stay here even if you delete the project.')
         return
     query=st.text_input('Search saved sources',placeholder='Title, topic, author, website or excerpt').strip().casefold()
-    hits=[a for a in rows if query in ' '.join(str(v) for k,v in a.items() if k!='id').casefold()]
+    with st.expander('Filter saved sources'):
+        left,right,last=st.columns(3)
+        start=left.number_input('Published from',1500,2100,value=None)
+        end=right.number_input('Published through',1500,2100,value=None)
+        minimum=last.number_input('Cited at least',0,10000000,0)
+        st.caption('Unknown dates and citation counts are omitted when their filter is active.')
+    def matches(a):
+        year=a['date'][:4]
+        if start or end:
+            if not year.isdigit() or not (start or 0)<=int(year)<=(end or 2100):return False
+        return not minimum or int(a.get('citations') or 0)>=minimum
+    hits=[a for a in rows if matches(a) and query in ' '.join(str(v) for k,v in a.items() if k!='id').casefold()]
     st.caption(f'{len(hits)} of {len(rows)} saved · Removing a bookmark leaves project citations intact.')
     for a in hits:
         with st.container(border=True):
             st.subheader(label(a['title'] or a['url']))
             st.caption(' · '.join(str(a[k]) for k in ('authors','publication','date','doi') if a[k]))
+            if str(a.get('citations')).isdigit():st.caption('Cited by '+str(a['citations'])+' · count at save time')
             st.text('Saved '+a['saved'][:10]+' · '+a['topic'])
             if a['text']:
                 with st.expander('Saved excerpt'):st.text(readable(a['text']))
@@ -272,7 +333,14 @@ def outline(p,busy,run,locked):
     st.caption('Edit, reorder or remove lines. Use # for a section and ## for a subsection.')
     old=p['outline']
     val=st.text_area('Section order',old,height=250,key=p['id']+old,disabled=busy)
+    notes={}
+    if old:
+        with st.expander('Give the writer section instructions'):
+            st.caption('These directions go to the writer when you draft from this outline. Add factual evidence through Sources.')
+            for heading in list(dict.fromkeys(desk.body_headings(val)))[:20]:
+                notes[heading]=st.text_input(label(heading),p.get('notes',{}).get(heading,''),max_chars=500,key='note'+p['id']+heading,disabled=busy)
     def validate():
+        p['notes']={h:note for h,note in notes.items() if note.strip()}
         if not re.fullmatch(r'(?m)#[ ]+[^#\n]+(?:\n#{1,6} +[^#\n]+)*',val.strip()):
             raise Stop('Start each line with # and a space. Remove empty lines.')
     if old:
@@ -306,6 +374,7 @@ def cited_markdown(p,text):
     def link(match):
         n=match[1]
         a=p['sources'].get(n)
+        if a and not a['excluded'] and a['url'].startswith('folio:'):return f'[{n}]'
         if not a or a['excluded'] or not safe(a['url']):return f'[{n} unavailable]'
         url=quote(a['url'],safe=':/?&=%+#;,@~-._')
         return f'[[{n}]]({url})'
@@ -475,10 +544,21 @@ def article(p,busy,run,locked):
     if warnings:
         with st.expander(f'Review notes · {len(warnings)}'):
             for msg in warnings:st.text('⚠ '+msg)
-    st.caption('Open a numbered citation to read the original source. The sidebar shows the contents and reference highlights.')
+    st.caption('Check source titles and excerpts in the reference sidebar.')
     if v.get('writer'):st.caption(v['writer'])
     st.subheader('Collaborative report' if p['co'] else 'Final article')
-    display_main_article(p,v['text'])
+    with st.expander('Citation settings'):
+        settings=study.preferences(st,p,'format'+p['id'])
+        if st.button('Apply to article and exports',disabled=busy):
+            p.update(settings)
+            commit(p)
+    body,refs_text=study.formatted(p,v['text'])
+    display_main_article(p,body)
+    if refs_text and (p.get('style','Numbered')!='Numbered' or p.get('placement')=='Bibliography only'):
+        st.subheader('References')
+        st.text(refs_text.split('# References',1)[1].strip())
+    study.revise(st,p,v,idx,busy,run,desk,commit)
+    study.peer(st,p,busy,run)
     refs=[n for n in ids(v['text']) if n in p['sources'] and not p['sources'][n]['excluded']]
     if refs:
         with st.expander('Evidence by section',icon=':material/fact_check:'):
@@ -608,7 +688,8 @@ def workspace(p,j):
             st.caption('All expert and moderator voices are AI simulations.')
             node=''
             if view=='Mind Map':
-                tree=map_branches(p)
+                study.peer(st,p,busy,run)
+                tree=map_branches(p)+study.conflicts(p)
                 st.caption('Knowledge base' if p.get('tree') else 'Outline tree')
                 if not tree:st.info('Start a discussion or generate an outline to grow your mind map.')
                 with st.expander('Text tree'):st.text('\n'.join(h for h,l in tree))
@@ -626,7 +707,7 @@ def workspace(p,j):
             discussion(p,busy,node,links if node else ())
             if p['co'] and p.get('state'):
                 if st.button('Start a different topic',disabled=busy):new_topic(True)
-                with st.expander('Choose discussion personas'):
+                with st.expander('Choose discussion personas',expanded=True):
                     group=st.checkbox('Ask the whole panel',value=False,key='group'+p['id'])
                     if group:st.caption('Panel specialists can reply in parallel using your selected provider.')
                     else:st.caption('Co-STORM chooses each speaker. Leave the selection empty to let the panel adapt to your questions.')
@@ -649,7 +730,7 @@ def workspace(p,j):
                     elif ask:run('Ask',prompt)
                     else:run('Next')
                 excluded=any(a['excluded'] or not on_topic(p['topic'],a) for a in p['sources'].values())
-                native=st.checkbox('Write directly from the Co-STORM knowledge map',value=bool(S.studio) and not excluded and not p.get('approved'),disabled=excluded,help='Uses the original Co-STORM report generator. Turn off to use your editable outline. Excluded or off-topic sources require the filtered outline writer.')
+                native=not p.get('standard') and st.checkbox('Write directly from the Co-STORM knowledge map',value=bool(S.studio) and not excluded and not p.get('approved'),disabled=excluded,help='Uses the original Co-STORM report generator. Turn off to use your editable outline. Excluded or off-topic sources require the filtered outline writer.')
                 if p['outline'] and st.button('Generate collaborative report',disabled=busy or locked,type='primary'):
                     run('Map report' if native and not excluded else 'Draft')
             elif p['turns'] and not p['co']:
@@ -658,6 +739,19 @@ def workspace(p,j):
         if view=='Outline':outline(p,busy,run,locked or bool(gaps and gaps==len(interviews) and not p['versions']))
         if view=='Article':article(p,busy,run,locked)
         if view=='Sources':
+            if p.get('library_only'):st.info('This project uses only the attached library sources for evidence.')
+            if not busy:
+                with st.expander('Attach sources from your library'):
+                    if st.button('Upload or find papers'):go('Source Library')
+                    if st.checkbox('Choose saved excerpts'):
+                        rows={a['id']:a for a in desk.saved_sources() if a.get('text')}
+                        extra=st.multiselect('Attach saved sources',list(rows),format_func=lambda i:rows[i]['title'],max_selections=5)
+                        st.caption('Used in future searches and outline-based drafts. Existing Co-STORM reports use their original map until you continue the conversation.')
+                        if st.button('Attach to project',disabled=not extra):
+                            study.attach(p,[rows[i] for i in extra])
+                            p['stale']=True
+                            p.pop('pending',None)
+                            commit(p)
             if not busy and p['sources']:
                 with st.expander('Source digest',expanded=bool(p.get('source_first'))):
                     st.caption('Excerpts ranked by topic relevance. Open the linked sources to check context.')
@@ -683,7 +777,8 @@ with st.sidebar:
     if st.button('Sign out',icon=':material/logout:'):
         S.clear()
         st.logout()
-    for page,icon in [('New Session','add_circle'),('Discover','explore'),('My Library','bookmarks'),('Source Library','bookmark'),('Settings & Help','tune')]:
+    if st.button('Home',icon=':material/home:',use_container_width=True):studio_page('storm')
+    for page,icon in [('New Session','add_circle'),('Discover','explore'),('My Library','bookmarks'),('Source Library','bookmark'),('Settings & Help','tune'),('Support','contact_support')]:
         if st.button(page,icon=':material/'+icon+':',use_container_width=True,type='primary' if S.page==page else 'secondary'):go(page)
     st.divider()
     if st.button('Full research desk' if S.studio else 'STORM & Co-STORM',icon=':material/apps:',use_container_width=True):studio_page('' if S.studio else 'storm')
@@ -700,6 +795,7 @@ try:
     elif S.page=='My Library':library()
     elif S.page=='Source Library':source_library()
     elif S.page=='Settings & Help':setup(True)
+    elif S.page=='Support':support()
     else:
         p,j,_=desk.read(S.page)
         if not p:go('New Session')
