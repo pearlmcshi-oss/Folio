@@ -3,7 +3,8 @@ import re
 from difflib import SequenceMatcher
 from concurrent.futures import ThreadPoolExecutor,as_completed
 from registry import Stop,LOCAL
-from search import content_terms,keywords,location_focus,focused_query,on_topic
+from search import content_terms,keywords,location_focus,focused_query,on_topic,question_terms,passage
+from answers import extract,supported
 from desk import declined
 
 MAX_PERSONAS=5
@@ -107,11 +108,10 @@ def run_panel(j,k,runner,rm,model,checkpoint,evidence,arg):
         start=p['panel_start']
         history=history[start:]
     context='\n'.join(f"{r}: {re.sub(r'\[\d+\]', '', t)[:450]}" for r,t in history[-5:])
-    query=' '.join(dict.fromkeys((keywords(p['topic'])[:5]+keywords(focus)[:7])))
+    asked=question_terms(p['topic'],focus)
+    specifics=[w for w in keywords(focus) if content_terms(w)&asked]
+    query=' '.join(dict.fromkeys(specifics[:5]+keywords(p['topic'])[:4]))
     query=focused_query(p['topic'],query)
-    if location_focus(p['topic']):
-        words=keywords(focus)
-        query='Singapore '+' '.join([w for w in words if w in ('trade','security','maritime','transport','shipping','port','strait','malacca','economy')][:4] or ['trade','security'])
     if query and len(evidence())<j.c['limit']:rm(query)
     pool=list(evidence().values())
     if not pool:raise Stop('No matching sources for the panel. Check search settings before continuing.')
@@ -121,7 +121,6 @@ def run_panel(j,k,runner,rm,model,checkpoint,evidence,arg):
     def respond(index,prior):
         role,focus_area=members[index]
         angle=content_terms(role+' '+focus_area)
-        asked=content_terms(focus)
         for fields,terms in [
             ('economist|budget|trade|financ','cost budget funding expense trade price business economy investment'),
             ('security|defen[cs]e','defense defence security risk stability resilience'),
@@ -130,8 +129,9 @@ def run_panel(j,k,runner,rm,model,checkpoint,evidence,arg):
             if re.search(fields,role,re.I):angle.update(content_terms(terms))
         def rank(a):
             terms=content_terms(a['title']+' '+a['text'])
-            return len(asked & terms)+3*len(angle & terms)
-        rows=sorted(pool,key=rank,reverse=True)[:j.c['k']]
+            return len(asked & terms),len(angle & terms)
+        rows=[dict(r,text=passage(r['text'],asked,850))
+              for r in sorted(pool,key=rank,reverse=True)[:j.c['k']]]
         if local and rows:rows=rows[:1]
         refs='\n'.join(f"[{i}] {a['title']} — {a['text'][:850]}" for i,a in enumerate(rows,1))
         task=('Give your strongest explanation and an example.' if index==0 else
@@ -152,11 +152,12 @@ def run_panel(j,k,runner,rm,model,checkpoint,evidence,arg):
         j.guard()
         reply=model('Roundtable')(prompt)[0].strip()
         reply=re.sub(r'\[(\d+)\]',lambda m:m[0] if len(m[1])<5 and 1<=int(m[1])<=len(rows) else '',reply)
-        if local and '[1]' not in reply and not reply.endswith('?'):
-            j.event(role+' · checking the source')
-            reply=model('Roundtable')(f'Act as a {role}. Question: {focus}\nSource [1]: {rows[0]["text"][:650]}\n'
-                'Write a single sentence using only the relevant source, starting with [1]. Otherwise ask a question.')[0].strip()
-            reply=re.sub(r'\[(?!1\])\d+\]','',reply)
+        passages=[dict(snippets=[r['text']]) for r in rows]
+        if declined(reply) or not re.search(r'\[\d+\]',reply) or (
+                any(asked & content_terms(r['text']) for r in rows) and not supported(reply,passages,asked)):
+            excerpt=extract(passages,asked)
+            if excerpt:reply=excerpt
+            elif not reply.endswith('?'):reply=''
         return role,clean_reply(reply,rows,{a['title'] for a in pool}),rows
 
     def publish(result):

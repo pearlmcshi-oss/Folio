@@ -41,7 +41,8 @@ def merge(db,r,s):
             r['date'][:4]==a['date'][:4] and not any(r[k] and a[k] and r[k]!=a[k] for k in ('doi','pmid'))):
             for k,v in r.items():
                 if not a[k]: a[k]=v
-            if r['text'] and (a['access']=='Metadata' or r['access']=='Abstract' and a['access']!='Abstract'):
+            if r['text'] and (a['access']=='Metadata' or r['access']=='Abstract' and a['access']!='Abstract'
+                    or (a['url']==r['url'] and len(a['text'])<35 and len(r['text'])>len(a['text']))):
                 a.update(text=r['text'],access=r['access'])
             if s not in a['via']: a['via'].append(s)
             return i
@@ -110,6 +111,34 @@ him he we our you your us looking looked following""".split())
 def content_terms(text):
     return {w[:-1] if len(w)>4 and w.endswith('s') and not w.endswith(('ss','us','is')) else w
             for w in keywords(text) if w not in _GENERIC and len(w)>1}
+
+_FILLER=content_terms('specific significant major important different various current potential'
+                      ' related change changes affect influence example reason effect issue challenge'
+                      ' particular especially most other some such common aspect development'
+                      ' more further detail underlying key help understand provide please')
+
+def question_terms(topic,question):
+    focus=content_terms(question)-content_terms(topic)-_FILLER
+    if not focus:return content_terms(question)-_FILLER or content_terms(topic)
+    terms=focus
+    for group in ('cost expense price spending', 'cause reason driver', 'economic economy economics',
+                  'trade export import commerce','security defence defense','port shipping maritime',
+                  'film movie cinema','actor actress acting cast starred starring',
+                  'retention retain storage store','flood flooding','risk danger threat',
+                  'begin began beginning start started outbreak','end ended finish finished',
+                  'born birth birthplace','death died','benefit advantage','effect consequence outcome'):
+        related=content_terms(group)
+        if focus & related:terms=terms|related
+    return terms
+
+def passage(text,terms,limit=900):
+    """Keep the original wording and context around the strongest matching sentence."""
+    if len(text)<=limit:return text
+    spans=list(re.finditer(r'[^.!?\n]+[.!?]*',text))
+    if not spans:return text[:limit]
+    best=max(spans,key=lambda m:len(content_terms(m[0]) & terms))
+    start=max(0,best.start()-max(0,limit-len(best[0]))//3)
+    return text[min(start,len(text)-limit):][:limit].strip()
 
 def location_focus(topic):
     # Only expand the abbreviation when the question supplies geopolitical context.
@@ -369,6 +398,10 @@ class Search:
                     return json.loads(buf)
 
     def __call__(self,query_or_queries,exclude_urls=(),**kwargs):
+        from routing import search_cached
+        return search_cached(self,query_or_queries,exclude_urls,kwargs,self._lookup)
+
+    def _lookup(self,query_or_queries,exclude_urls=(),**kwargs):
         with self.lock:
             j=self.j
             c=j.c
@@ -390,11 +423,16 @@ class Search:
                             j.event('Z-Library · no public book cards found. Check the catalog URL or availability.')
                         topic=j.p['topic']
                         ranked=[(subject_score(topic,r['title'],r['text']),r) for r in rows]
-                        ranked.sort(key=lambda pair:pair[0],reverse=True)
+                        required=kwargs.get('required_terms')
+                        focus=required or question_terms(topic,q)
+                        ranked.sort(key=lambda pair:(bool(pair[0] and pair[1]['text']),
+                            len(focus & content_terms(pair[1]['title']+' '+pair[1]['text'])),pair[0]),reverse=True)
                         rejected=sum(not score for score,r in ranked)
                         if rejected:j.event(f'{s} · skipped {rejected} results without a topic match')
-                        for score,r in ranked[:c['k']]:
+                        for score,r in ranked:
+                            if len(found)-before>=c['k']:break
                             if not score:continue
+                            if required and not required & content_terms(r['text']):continue
                             if not r['url'] or r['url'] in (exclude_urls or []):continue
                             host=urlsplit(r['url']).hostname
                             domains=c['domains'].lower().replace(',',' ').split()

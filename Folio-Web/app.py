@@ -318,7 +318,7 @@ def discussion(p,busy,node='',links=()):
                     if missing:
                         if busy and p.get('action')=='Retry interviews':st.text('Retry in progress. The previous response is below.')
                         elif hits:st.text('This answer needs an evidence check. Review the matching excerpts below.')
-                        else:st.text('No matching excerpts. Review the query and filters in Research settings.')
+                        else:st.text('No passage matched this question. Try a different source provider or broaden the date and domain filters.')
                         with st.expander('Original response and search queries'):
                             st.text(readable(t))
                             st.text('\n'.join(turn.get('retry_queries') or turn.get('search_queries') or []))
@@ -483,7 +483,7 @@ def workspace(p,j):
     interviews=desk.interview_turns(p)
     gaps=sum(desk.unanswered(t) or any(not on_topic(p['topic'],r) for r in t['search_results']) for t in interviews)
     if gaps and not busy:
-        actions.warning(f'{gaps} of {len(interviews)} interviews lack an answer or include off-topic results. Retry with your current chat and search services.')
+        actions.warning(f'{gaps} of {len(interviews)} interviews need better evidence. Try adding another search provider before retrying. Folio skips repeated AI attempts with the same failed evidence when reuse is on.')
         if actions.button('Retry unanswered questions',icon=':material/refresh:'):run('Retry interviews')
     locked=False
     if p['versions'] and p['versions'][-1]['manual']:locked=not actions.checkbox('Create a new draft after manual edits · previous versions stay saved')
