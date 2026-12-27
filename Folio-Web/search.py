@@ -115,13 +115,22 @@ def content_terms(text):
 _FILLER=content_terms('specific significant major important different various current potential'
                       ' related change changes affect influence example reason effect issue challenge'
                       ' particular especially most other some such common aspect development'
-                      ' more further detail underlying key help understand provide please')
+                      ' more further detail underlying key help understand provide please'
+                      ' most often cited frequently top best known documented categories category'
+                      ' requested supplied material alone excerpts according based listed respective or'
+                      ' authoring relevant relating including any has been do also used across within involved')
 
 def question_terms(topic,question):
+    question=re.sub(r'\btrade[- ]offs?\b','tradeoff',question,flags=re.I)
     focus=content_terms(question)-content_terms(topic)-_FILLER
     if not focus:return content_terms(question)-_FILLER or content_terms(topic)
     terms=focus
     for group in ('cost expense price spending', 'cause reason driver', 'economic economy economics',
+                  'framework strategy strategies policy doctrine approach plan',
+                  'author institution ministry agency department university',
+                  'vulnerability vulnerabilities exposure risk threat resilience',
+                  'tradeoff compromise tension balance cost benefit',
+                  'threat threats terrorism espionage interference cyberattack cybersecurity',
                   'trade export import commerce','security defence defense','port shipping maritime',
                   'film movie cinema','actor actress acting cast starred starring',
                   'retention retain storage store','flood flooding','risk danger threat',
@@ -161,7 +170,7 @@ def subject_score(topic,title,text,section=''):
     if location and not case:
         doc=content_terms(title+' '+text)
         if 'singapore' not in doc and 'singaporean' not in doc:return 0
-        relevant={'trade','security','maritime','economic','economy','diplomacy','defence','defense','geopolitical','shipping','port','commerce','foreign','diplomatic','investment','globalisation','globalization'}
+        relevant={'trade','security','maritime','economic','economy','diplomacy','defence','defense','geopolitical','shipping','port','commerce','foreign','diplomatic','investment','globalisation','globalization','cybersecurity','espionage','terrorism','resilience'}
         if not (doc & relevant):return 0
         return 3+len(doc & relevant)
     names=subjects(case[1]) if case else subjects(topic)

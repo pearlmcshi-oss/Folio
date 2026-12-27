@@ -237,6 +237,8 @@ def execute(j,action,arg):
                 system+=' Plan 4 to 6 distinct, topic-specific body sections. Compare evidence, competing perspectives, consequences and responses. Use # for main headings and ## for details.'
             if self.role=='Interview':
                 system+=' For queries use short keyword phrases with the named subject. For answers cite supported facts first, then identify specific gaps. Avoid speculation.'
+            if self.role=='Questions':
+                system+=' Ask one focused question about a documented example, mechanism or decision. Avoid quotas, superlatives, popularity rankings and multi-part lists unless the user explicitly requires them.'
             msgs=[dict(role='system',content=system)]+(messages or [dict(role='user',content=prompt)])
             return route(self.role,msgs,limit)
     if action=='Chat':
@@ -487,6 +489,7 @@ def execute(j,action,arg):
                 # displace an exact title match before the writer sees it.
                 items=shortlist(items+list(information_table.url_to_info.values()))
                 needs_search=action=='Improve' or not any(rank(a)[2] for a in items)
+                previous_excerpts=None
                 for attempt in range(2):
                     if (attempt or not items or needs_search) and len(evidence())<c.get('limit',24):
                         j.event('Looking for better evidence · '+section_name)
@@ -495,7 +498,10 @@ def execute(j,action,arg):
                         extra=rm(query)
                         items=shortlist([k.Information(**a) for a in extra]+items)
                     if not items:continue
-                    excerpts='\n'.join(f"[{i}] {a.title} — {' '.join(a.snippets)[:1100]}" for i,a in enumerate(items,1))
+                    from search import passage
+                    excerpts='\n'.join(f"[{i}] {a.title} — {passage(' '.join(a.snippets),terms,1100)}" for i,a in enumerate(items,1))
+                    if excerpts==previous_excerpts:break
+                    previous_excerpts=excerpts
                     context=''
                     if co and all(on_topic(topic,a) for a in p['sources'].values()):
                         context='\nDiscussion context (verify against evidence): '+str(p['turns'][-4:])[:1100]
@@ -505,7 +511,8 @@ def execute(j,action,arg):
                         f"Write only this section, about {length} words, without a heading. "
                         "Start each paragraph with its source number in square brackets. Example format: [1] A specific finding. "
                         "Explain the evidence and its implications for this section. Use only facts from the excerpts. "
-                        "No bibliography. If the evidence is unrelated, say I cannot answer. Begin with the citation.")[0]
+                        "Give supported examples even if the evidence does not establish a ranking. "
+                        "No bibliography. If nothing is relevant, return no claims. Begin with the citation.")[0]
                     body=section_body(raw,len(items))
                     fingerprint=re.sub(r'\[\d+\]|\W+','',body.casefold())
                     if len(fingerprint)>20 and fingerprint not in written and not declined(body) and re.search(r'\[\d+\]',body):

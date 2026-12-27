@@ -46,7 +46,8 @@ def declined(reply):
     return bool(re.search(
         r"\b(?:i|we)\s+(?:cannot|can['’]t|can not|could not|am unable to|are unable to)\s+"
         r"(?:(?:definitively|reliably|fully|directly|confidently|accurately)\s+)?"
-        r"(?:answer|ansewr|find (?:any )?information|provide (?:an? |the )?(?:answer|information)|say whether)\b"
+        r"(?:answer|ansewr|find|identify|determine|rank|establish|verify|provide|name|list|say whether)\b"
+        r"|\bNO_EVIDENCE\b|^\W*no (?:relevant |supporting )?evidence\b"
         r"|(?:insufficient|not enough) (?:evidence|information|context) to answer"
         r"|no usable sources came back",reply,re.I))
 

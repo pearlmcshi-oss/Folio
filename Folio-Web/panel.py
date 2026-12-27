@@ -3,8 +3,8 @@ import re
 from difflib import SequenceMatcher
 from concurrent.futures import ThreadPoolExecutor,as_completed
 from registry import Stop,LOCAL
-from search import content_terms,keywords,location_focus,focused_query,on_topic,question_terms,passage
-from answers import extract,supported
+from search import content_terms,keywords,location_focus,on_topic,question_terms,passage
+from answers import fallback,supported,checked_reply,GUIDANCE,queries_for
 from desk import declined
 
 MAX_PERSONAS=5
@@ -109,10 +109,13 @@ def run_panel(j,k,runner,rm,model,checkpoint,evidence,arg):
         history=history[start:]
     context='\n'.join(f"{r}: {re.sub(r'\[\d+\]', '', t)[:450]}" for r,t in history[-5:])
     asked=question_terms(p['topic'],focus)
-    specifics=[w for w in keywords(focus) if content_terms(w)&asked]
-    query=' '.join(dict.fromkeys(specifics[:5]+keywords(p['topic'])[:4]))
-    query=focused_query(p['topic'],query)
-    if query and len(evidence())<j.c['limit']:rm(query)
+    queries=queries_for(p['topic'],focus,' '.join(keywords(p['topic'])[:4]))
+    query=queries[0]
+    if query and len(evidence())<j.c['limit']:
+        rm(query)
+        if len(queries)>1 and len(evidence())<j.c['limit'] and not any(
+                asked & content_terms(r['text']) for r in evidence().values()):
+            rm(queries[1])
     pool=list(evidence().values())
     if not pool:raise Stop('No matching sources for the panel. Check search settings before continuing.')
     local=j.c['chat'] in LOCAL
@@ -150,12 +153,13 @@ def run_panel(j,k,runner,rm,model,checkpoint,evidence,arg):
                     'Write 2 sentences, beginning with [1]. Do not mention the source title or other roles. '
                     'If the evidence cannot answer your part, ask a precise question instead.')
         j.guard()
-        reply=model('Roundtable')(prompt)[0].strip()
+        reply=model('Roundtable')(prompt+' '+GUIDANCE)[0].strip()
         reply=re.sub(r'\[(\d+)\]',lambda m:m[0] if len(m[1])<5 and 1<=int(m[1])<=len(rows) else '',reply)
         passages=[dict(snippets=[r['text']]) for r in rows]
+        reply=checked_reply(reply,passages,asked,focus)
         if declined(reply) or not re.search(r'\[\d+\]',reply) or (
                 any(asked & content_terms(r['text']) for r in rows) and not supported(reply,passages,asked)):
-            excerpt=extract(passages,asked)
+            excerpt=fallback(passages,asked,focus)
             if excerpt:reply=excerpt
             elif not reply.endswith('?'):reply=''
         return role,clean_reply(reply,rows,{a['title'] for a in pool}),rows

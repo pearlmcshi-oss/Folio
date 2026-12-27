@@ -317,7 +317,10 @@ def discussion(p,busy,node='',links=()):
                     missing=desk.unanswered(turn) or any(not on_topic(p['topic'],r) for r in turn['search_results'])
                     if missing:
                         if busy and p.get('action')=='Retry interviews':st.text('Retry in progress. The previous response is below.')
-                        elif hits:st.text('This answer needs an evidence check. Review the matching excerpts below.')
+                        elif hits:
+                            from answers import saved_preview
+                            preview=saved_preview(p['topic'],turn,hits)
+                            st.text(preview or 'No passage addresses the question directly. Review the retrieved sources below.')
                         else:st.text('No passage matched this question. Try a different source provider or broaden the date and domain filters.')
                         with st.expander('Original response and search queries'):
                             st.text(readable(t))

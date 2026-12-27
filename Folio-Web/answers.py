@@ -5,7 +5,73 @@ import re
 from types import SimpleNamespace
 
 from desk import declined
-from search import content_terms, focused_query, keywords, on_topic, passage, question_terms
+from search import content_terms, focused_query, keywords, location_focus, on_topic, passage, question_terms
+
+
+GUIDANCE=(
+    'Lead with a concrete finding from a numbered passage. Answer the supported part even if the '
+    'question asks for more examples than are available. If a ranking or citation count is missing, '
+    'give unranked examples and say what comparison is missing. Do not infer authorship from a '
+    'publisher, guess numbers, or treat one example as a general trend. Never output placeholder codes.'
+)
+
+_RANK=re.compile(r'\b(?:top\s*\d*|most (?:often |frequently )?(?:cited|common|important|significant)|best[- ]known)\b',re.I)
+
+
+def queries_for(topic,question,subject):
+    """Use subject terms first, then a complementary search for compound questions."""
+    location=location_focus(topic)
+    anchor=location or subject
+    focus=question_terms(topic,question)
+    plain=re.sub(r'\btrade[- ]offs?\b','tradeoff',question,flags=re.I)
+    words=[w for w in keywords(plain) if w not in keywords(anchor) and content_terms(w)&focus]
+    context=[w for w in keywords(topic) if w in ('security','trade','maritime','defence','defense')]
+    if location:words=[w for w in words if w not in ('sg','singapore','singaporean')]
+    main=[w for w in words if w not in ('official','scholarly','authors','institutions','or','off','offs')]
+    first=main[:4] or words[:3]
+    alt=main[4:7] or main[:2]
+    if 'framework' in focus:alt=['policy','strategy','ministry']
+    elif 'tradeoff' in focus:alt=['risks','resilience','balance']
+    elif 'threat' in focus:alt=['risks','assessment','incidents']
+    elif 'vulnerability' in focus or 'vulnerabilitie' in focus:alt=['risks','resilience']
+    def build(terms):
+        return focused_query(topic,' '.join(dict.fromkeys([anchor]+context[:2]+terms)))
+    return list(dict.fromkeys([build(first),build(alt if alt!=first else [])]))
+
+
+def partial_reply(reply,rows,focus):
+    """Keep individually supported points if a response ends with a refusal."""
+    if not declined(reply):return reply
+    parts=re.split(r'(?<=[.!?])\s+|\n+',reply)
+    return ' '.join(part for part in parts if supported(part,rows,focus))
+
+
+def fallback(rows,focus,question):
+    excerpt=extract(rows,focus)
+    if not excerpt:return ''
+    if _RANK.search(question):
+        excerpt+='\nThis passage gives an example without establishing a ranking.'
+    return excerpt
+
+
+def checked_reply(reply,rows,focus,question):
+    reply=partial_reply(reply,rows,focus)
+    if _RANK.search(question) and _RANK.search(reply):
+        # A list of examples is not a ranking. Check the cited passages only.
+        cited=' '.join(' '.join(rows[n-1]['snippets']) for n in citations(reply) if 1<=n<=len(rows))
+        if not _RANK.search(cited):return ''
+    return reply
+
+
+def saved_preview(topic,turn,hits):
+    """Display existing evidence without running a job or changing a saved project."""
+    question=turn['user_utterance']
+    focus=question_terms(topic,question)
+    if location_focus(topic):focus=focus-{'sg','singapore','singaporean'}
+    if not focus:return ''
+    rows=[dict(snippets=[r['text']]) for _,r in hits]
+    text=fallback(rows,focus,question)
+    return re.sub(r'\[(\d+)\]',lambda m:f'[{hits[int(m[1])-1][0]}]',text)
 
 
 def citations(text):
@@ -52,7 +118,9 @@ class Interviews:
         topic=j.p['topic']
         focus=question_terms(topic,question)
         detail=focus-content_terms(topic)
-        words=[w for w in keywords(question) if w not in keywords(self.subject) and content_terms(w)&focus]
+        if location_focus(topic):
+            detail-= {'sg','singapore','singaporean'}
+            if detail:focus=detail
         queries=[]
         pool={}
         def rank(row):
@@ -60,22 +128,23 @@ class Interviews:
                     len(focus & content_terms(row['title'])))
         # Use narrow search phrases before broadening. Keep titles out of
         # the evidence check so a promising headline alone is insufficient.
-        for terms in (words[:5],words[:2] if len(words)>2 else []):
-            query=focused_query(topic,' '.join(dict.fromkeys([self.subject]+terms)))
+        multiple=bool(_RANK.search(question) or re.search(r'\b(?:and|compare|trade-offs?|categories)\b',question,re.I))
+        for query in queries_for(topic,question,self.subject):
             if not query or query in queries:continue
             queries.append(query)
             for row in self.search(query,exclude_urls=[exclude] if exclude else [],required_terms=detail):
                 if not on_topic(topic,row):continue
                 text=passage(' '.join(row['snippets']),focus)
                 if text.strip():pool[row['url']]=dict(row,snippets=[text])
-            if any(rank(r)[0] for r in pool.values()):break
+            matches=sum(bool(rank(r)[0]) for r in pool.values())
+            if matches>=min(j.c['k'],2 if multiple else 1):break
         rows=sorted(pool.values(),key=rank,reverse=True)[:j.c['k']]
         if detail:rows=[r for r in rows if rank(r)[0]]
         if not rows:
             j.event('No matching passage for this question · skipped AI call')
             return '',queries,[]
         prompt='\n'.join(f"[{i}] {r['title']} — {r['snippets'][0]}" for i,r in enumerate(rows,1))
-        key=hashlib.sha256(json.dumps([topic,question,sorted((r['url'],r['snippets']) for r in rows),
+        key=hashlib.sha256(json.dumps([GUIDANCE,topic,question,sorted((r['url'],r['snippets']) for r in rows),
             j.c['model'],j.c['instructions']],ensure_ascii=False).encode()).hexdigest()
         attempts=j.p.setdefault('interview_misses',[])
         if key in attempts and j.c.get('reuse',True):
@@ -84,15 +153,14 @@ class Interviews:
         if key in self.seen and j.c.get('reuse',True):return self.seen[key]
         raw=self.model(f"Topic: {topic}\nQuestion: {question}\nEvidence:\n{prompt}\n"
             "Answer the question directly in 2–4 sentences. Start each factual point with its source number, "
-            "for example [1]. Use only the excerpts. If support is partial, explain the supported part first "
-            "and identify the specific missing detail. If nothing answers the question, reply NO_EVIDENCE.")[0]
-        reply=self.clean(raw,len(rows))
+            "for example [1]. Use only the excerpts. "+GUIDANCE)[0]
+        reply=checked_reply(self.clean(raw,len(rows)),rows,focus,question)
         if not supported(reply,rows,focus):
             # Do not persist unsupported model text as a reusable response.
             cached=j.p.get('_answers',{})
             for entry in list(cached):
                 if cached[entry][1]==[raw]:cached.pop(entry)
-            reply=extract(rows,focus)
+            reply=fallback(rows,focus,question)
             if not reply:
                 attempts.append(key)
                 del attempts[:-64]
