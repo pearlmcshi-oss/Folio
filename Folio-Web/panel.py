@@ -16,7 +16,7 @@ DEFAULT_ROLES=[
     ('Historian','Trace changes over time and compare historical precedents.')]
 
 def choices(topic,existing=()):
-    pairs=list(existing)+topic_roles(topic)
+    pairs=list(existing)+topic_roles(topic)+policy_panel(topic)
     for pattern,name,focus in [
         (r'wetland|climate|ecolog|flood|environment|forest','Ecologist','Examine ecosystems, biodiversity and environmental impacts.'),
         (r'wetland|water|river|flood|coast','Hydrologist','Assess water flow, storage and flood risks.'),
@@ -31,6 +31,71 @@ def choices(topic,existing=()):
         (r'law|legal|rights|privacy','Legal scholar','Distinguish legal precedent from competing policy interpretations.')]:
         if re.search(pattern,topic,re.I):pairs.append((name,focus))
     return list({name:focus for name,focus in pairs+DEFAULT_ROLES}.items())
+
+def policy_panel(topic):
+    if not (location_focus(topic) or re.search(r'\b(geopolitics|foreign policy|national security)\b',topic,re.I)):
+        return []
+    country=location_focus(topic)
+    diplomacy=("Explore Singapore’s relations with major powers and its role in ASEAN."
+               if country else "Examine diplomatic relationships, alliances and regional stability.")
+    return [('Geopolitical Analyst',diplomacy),
+            ('Cybersecurity & National Security Specialist','Assess risks to essential services and the measures that protect them.'),
+            ('Economist / Trade Expert','Examine how trade, investment and supply chains affect businesses and households.'),
+            ('Policy Researcher','Compare policy options, implementation costs and evidence of their effects.')]
+
+_placeholder=re.compile(r'(?i)^(?:(?:short )?summary of )?(?:ai |wikipedia )?(?:editor|expert|writer|persona|interviewer|respondent|specialist|perspective|bot)(?:[\s#_-]*\d+)?$')
+
+def specialists(topic,items,maximum=MAX_PERSONAS):
+    """Normalize generated roles and infer missing titles from saved interviews."""
+    candidates=choices(topic)+[('Evidence Reviewer','Check the sources and identify uncertainties.')]
+    preferred=policy_panel(topic)
+    if preferred:
+        other=topic_roles(topic)
+        candidates=preferred+[pair for pair in candidates if pair not in preferred+other]
+    used=set()
+    result=[]
+    for item in items[:maximum]:
+        raw=item.get('perspective') or ''
+        raw=re.sub(r'^\s*(?:[-•*]|\d+[.)])\s*','',raw.replace('**','')).strip()
+        parts=re.split(r'\s*(?::|[–—]|\s-\s)\s*',raw,maxsplit=1)
+        title=parts[0].strip(' *#[]')
+        title=re.sub(r'(?i)^(?:wikipedia )?(?:editor|expert|persona)\s*#?\d+\s*\((.+)\)$',r'\1',title)
+        description=parts[1].strip() if len(parts)>1 else ''
+        if _placeholder.fullmatch(title) and ':' in description:
+            role,_,detail=description.partition(':')
+            if 1<len(role.split())<=7:title,description=role.strip(),detail.strip()
+        if title.casefold()=='basic fact writer':
+            title,description='Background Researcher','Establish the key facts, definitions and timeline.'
+        if not title or len(title)>72 or _placeholder.fullmatch(title) or title.casefold() in used:
+            questions=' '.join(t.get('user_utterance','') for t in item.get('dlg_turns',[]))
+            terms=content_terms(description+' '+questions)
+            options=[(n,d) for n,d in candidates if n.casefold() not in used]
+            def score(pair):
+                n,d=pair
+                fields={'Geopolitical Analyst':'diplomatic diplomacy relations ASEAN alliances geopolitical foreign',
+                        'Cybersecurity & National Security Specialist':'cyber cyberattack cybersecurity security defence military',
+                        'Economist / Trade Expert':'economic economics economy commerce trade export investment finance ports',
+                        'Policy Researcher':'policy legislation regulation implementation'}
+                return (len(terms & content_terms(fields.get(n,''))),
+                        3*len(terms & content_terms(n))+len(terms & content_terms(d)))
+            title,default=max(options,key=score)
+            description=description or default
+        description=description or dict(candidates).get(title,f'Explore the topic from the perspective of a {title.lower()}.')
+        result.append((title,description))
+        used.add(title.casefold())
+    return result
+
+def brainstorm(topic,model,maximum):
+    preset=policy_panel(topic)
+    if preset:return preset[:maximum]
+    count=min(3,maximum)
+    raw=model(f'Topic: {topic}\nChoose {count} different specialists to interview about this topic. '
+              'Use short professional titles specific to the subject. Give each specialist a distinct question to explore. '
+              'Return one line per specialist in the format Role title: One sentence describing the focus. '
+              'No numbering, personal names, generic editors or introductory text.')[0]
+    items=[dict(perspective=line) for line in raw.splitlines() if ':' in line and len(line)<400 and line.partition(':')[2].strip()]
+    items.extend({} for _ in range(max(0,count-len(items))))
+    return specialists(topic,items,count)
 
 def topic_roles(topic):
     t=topic.casefold()

@@ -161,11 +161,12 @@ def load_engine():
 def retry_interviews(j,interviews):
     p=j.p
     fixed=0
+    angles=[item.get('perspective','') for item in p.get('research',[]) for _ in item['dlg_turns']]
     for pos,t in enumerate(interview_turns(p)):
         if not unanswered(t) and all(on_topic(p['topic'],r) for r in t['search_results']):continue
         j.event('Checking the question against a focused search')
         question=t['user_utterance']
-        reply,queries,rows=interviews.ask(question)
+        reply,queries,rows=interviews.ask(question,perspective=angles[pos])
         if not reply:
             t.update(retry_results=rows,retry_queries=queries)
             continue
@@ -399,11 +400,22 @@ def execute(j,action,arg):
         curation=runner.storm_knowledge_curation_module
         from answers import Interviews
         interviews=Interviews(j,rm,Model('Interview'),section_body,focus_terms(topic),k.Information)
-        curation.conv_simulator.topic_expert.forward=interviews.forward
-        generate=curation._get_considered_personas
+        from panel import brainstorm
+        from contextvars import ContextVar
+        active_role=ContextVar('active_interview_role',default='')
+        simulator=curation.conv_simulator
+        simulate=simulator.forward
+        def interview(topic,persona,ground_truth_url,callback_handler):
+            token=active_role.set(persona)
+            try:return simulate(topic,persona,ground_truth_url,callback_handler)
+            finally:active_role.reset(token)
+        simulator.forward=interview
+        def respond(topic,question,ground_truth_url):
+            return interviews.forward(topic,question,ground_truth_url,active_role.get())
+        simulator.topic_expert.forward=respond
         def perspectives(topic,max_num_persona):
-            if planned:return [f'{name}: {focus}' for name,focus in planned]
-            return generate(topic,max_num_persona)[:MAX_PERSONAS]
+            specialists=planned or brainstorm(topic,Model('Perspectives'),MAX_PERSONAS)
+            return [f'{name}: {focus}' for name,focus in specialists]
         curation._get_considered_personas=perspectives
         runner.topic=topic
         runner.article_output_dir=tmp

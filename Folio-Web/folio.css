@@ -157,3 +157,28 @@ h1,h2{font-family:Georgia,serif!important;font-weight:500!important;letter-spaci
 .st-key-studio_topic [data-testid=stTextArea] label p{font-size:18px;font-weight:600}
 .st-key-studio_topic textarea{font-size:17px}
 .st-key-studio_nav button[kind] p{font-weight:600}
+.st-key-interviews{
+ --focus-bg:#e7f2ff;--focus-ink:#124575;--question-bg:#f6f8fb;--accent:#bc204d;
+ border:1px solid var(--edge);border-radius:12px;padding:0 1rem 1rem;
+}
+@media(prefers-color-scheme:dark){
+ .st-key-interviews{--focus-bg:#17344e;--focus-ink:#e1f2ff;--question-bg:#203732;--accent:#ff94ad}
+}
+.stApp .stMain .st-key-interviews [data-baseweb=tab-list]{gap:1.1rem;overflow-x:auto}
+.stApp .stMain .st-key-interviews [data-baseweb=tab]{white-space:nowrap;padding:.75rem 0}
+.stApp .stMain .st-key-interviews [data-baseweb=tab][aria-selected=true]{
+ background:transparent!important;color:var(--accent)!important
+}
+.stApp .stMain .st-key-interviews [data-baseweb=tab][aria-selected=true] p{color:var(--accent)!important}
+.st-key-interviews [data-baseweb=tab-highlight]{background:var(--accent)!important}
+.interview-focus{background:var(--focus-bg);color:var(--focus-ink);padding:1rem;border-radius:10px;line-height:1.55;overflow-wrap:anywhere}
+.stApp .st-key-interviews [data-testid=stChatMessage]:has([data-testid=stChatMessageAvatarUser]){background:var(--question-bg)}
+.stApp .stMain .st-key-interviews [data-testid=stChatMessage]:has([data-testid=stChatMessageAvatarUser]) [data-testid=stText] :is(div,pre){font-weight:600}
+.st-key-interviews :is([data-testid=stChatMessageAvatarUser],[data-testid=stChatMessageAvatarAssistant]){border-radius:9px}
+.st-key-interviews [data-testid=stCaptionContainer],.st-key-interviews [data-testid=stCaptionContainer] p{opacity:1!important}
+@media(max-width:600px){
+ .st-key-interviews{padding:0 .55rem .5rem}
+ .stApp .stMain .st-key-interviews [data-baseweb=tab]{flex:0 0 auto;max-width:60vw;height:auto;white-space:normal}
+ .stApp .stMain .st-key-interviews [data-baseweb=tab] p{white-space:normal;line-height:1.25;overflow-wrap:anywhere}
+ .stApp .st-key-interviews [data-testid=stChatMessage]{padding:.7rem .45rem;gap:.55rem}
+}

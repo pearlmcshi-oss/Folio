@@ -113,7 +113,7 @@ class Interviews:
         self.info=info
         self.seen={}
 
-    def ask(self,question,exclude=''):
+    def ask(self,question,exclude='',perspective=''):
         j=self.job
         topic=j.p['topic']
         focus=question_terms(topic,question)
@@ -150,8 +150,9 @@ class Interviews:
         if key in attempts and j.c.get('reuse',True):
             j.event('Same evidence as an unsuccessful attempt · skipped AI call')
             return '',queries,rows
-        if key in self.seen and j.c.get('reuse',True):return self.seen[key]
-        raw=self.model(f"Topic: {topic}\nQuestion: {question}\nEvidence:\n{prompt}\n"
+        if (key,perspective) in self.seen and j.c.get('reuse',True):return self.seen[key,perspective]
+        angle=f"Specialist perspective: {perspective}\nExplain the finding through this lens without introducing yourself.\n" if perspective else ''
+        raw=self.model(f"Topic: {topic}\n{angle}Question: {question}\nEvidence:\n{prompt}\n"
             "Answer the question directly in 2–4 sentences. Start each factual point with its source number, "
             "for example [1]. Use only the excerpts. "+GUIDANCE)[0]
         reply=checked_reply(self.clean(raw,len(rows)),rows,focus,question)
@@ -165,10 +166,10 @@ class Interviews:
                 attempts.append(key)
                 del attempts[:-64]
             j.event('Used a matching source excerpt' if reply else 'No supported reply · skipped duplicate retry')
-        self.seen[key]=(reply,queries,rows)
-        return self.seen[key]
+        self.seen[key,perspective]=(reply,queries,rows)
+        return self.seen[key,perspective]
 
-    def forward(self,topic,question,ground_truth_url):
-        reply,queries,rows=self.ask(question,ground_truth_url)
+    def forward(self,topic,question,ground_truth_url,perspective=''):
+        reply,queries,rows=self.ask(question,ground_truth_url,perspective)
         return SimpleNamespace(queries=queries,searched_results=[self.info(**r) for r in rows],
                                answer=reply or 'No usable sources came back for this question.')

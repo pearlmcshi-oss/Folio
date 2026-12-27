@@ -299,6 +299,8 @@ def outline(p,busy,run,locked):
         commit(p)
 def discussion(p,busy,node='',links=()):
     interviews=desk.interview_turns(p)
+    profiles=panel.specialists(p['topic'],p.get('research',[]))
+    names=[title for (title,_),item in zip(profiles,p.get('research',[])) for _ in item['dlg_turns']]
     def show(indices,filtered=False):
         for index in indices:
             r,t=p['turns'][index]
@@ -306,9 +308,9 @@ def discussion(p,busy,node='',links=()):
             question=r=='You' or r.startswith('AI interviewer')
             with st.chat_message('user' if question else 'assistant'):
                 speaker=r.removeprefix('AI · ')
-                if r=='AI respondent' and index and ' · ' in p['turns'][index-1][0]:
-                    speaker=p['turns'][index-1][0].split(' · ',1)[1].split(':',1)[0].strip() or 'AI respondent'
-                elif r.startswith('AI interviewer') and filtered:speaker='Interviewer'
+                if r=='AI respondent' and index//2<len(names):speaker=names[index//2]
+                elif r.startswith('AI interviewer') and index//2<len(names):
+                    speaker='Question' if filtered else 'Question for '+names[index//2]
                 st.caption(label(speaker))
                 if r=='AI respondent' and index//2<len(interviews):
                     turn=interviews[index//2]
@@ -345,18 +347,19 @@ def discussion(p,busy,node='',links=()):
     groups=[]
     offset=0
     if not node and not p['co']:
-        for item in p.get('research',[]):
+        for item,(title,description) in zip(p.get('research',[]),profiles):
             end=offset+2*len(item['dlg_turns'])
-            title,_,description=item['perspective'].partition(':')
             if end>offset:
-                groups.append((title.strip() or 'Interviewer',description.strip(),range(offset,end)))
+                groups.append((title,description,range(offset,end)))
             offset=end
     if groups and offset<=len(p['turns']):
-        tabs=st.tabs([label(title) for title,_,_ in groups])
-        for tab,(_,description,indices) in zip(tabs,groups):
-            with tab:
-                if description:st.info(label(description))
-                show(indices,True)
+        with st.container(key='interviews'):
+            tabs=st.tabs([label(title) for title,_,_ in groups])
+            for tab,(_,description,indices) in zip(tabs,groups):
+                with tab:
+                    from html import escape
+                    st.html('<div class="interview-focus">'+escape(description)+'</div>')
+                    show(indices,True)
         show(range(offset,len(p['turns'])))
     else:show(range(len(p['turns'])))
 
@@ -365,8 +368,9 @@ def research_steps(p,busy):
     completed=p.get('research')
     phase=f'{count} questions' if completed else 'In progress' if busy else 'No interviews saved'
     with st.expander('Brainstorming · '+phase,icon=':material/forum:'):
-        for item in completed or []:
-            st.text(item['perspective'])
+        for title,description in panel.specialists(p['topic'],completed or []):
+            st.markdown('**'+label(title)+'**')
+            st.text(description)
         matched={n:a for n,a in p['sources'].items() if on_topic(p['topic'],a) and not a['excluded']}
         st.caption(f"{len(matched)} sources match the topic")
         for n,a in matched.items():
