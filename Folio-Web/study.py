@@ -28,6 +28,26 @@ def diagram(st,filename,caption):
 
 def findings(st):
     """Public tour shared by the signed-out welcome screen and Home."""
+    st.subheader('Two ways to explore a question')
+    a,b=st.columns(2)
+    with a:
+        st.markdown('**STORM · Write an article**')
+        st.write('Follow interviews from different perspectives. Review the outline, check sources and refine the draft paragraph by paragraph.')
+        diagram(st,'storm-outline.png','STORM · Follow the numbered steps from topic selection to the revised outline.')
+    with b:
+        st.markdown('**Co-STORM · Join a round table**')
+        st.write('Choose a panel, listen to the discussion or ask a follow-up. Compare claims on the mind map and request a cited report.')
+        diagram(st,'costorm-map.jpg','Co-STORM · A question about AlphaFold 3 guides the panel and updates the mind map.')
+    st.caption('Use the full-screen control on either diagram for a closer look.')
+    with st.expander('Compare the two workflows'):
+        st.write('Follow the upper path for an article based on interviews. The lower path shows where you can join the conversation and steer the report.')
+        diagram(st,'storm-overview.png','Stanford’s overview of STORM and Co-STORM.')
+    with st.expander('How to check a draft from five perspectives'):
+        st.write('We recommend the **Standard five** for a first draft. Each role asks a different question about the same evidence.')
+        st.write('To customise your Co-STORM roundtable, open **Who sits at the Round Table?** Choose **Topic specialists**, type your own roles under **Personas**, or choose **Automatic** to let Folio pick. You can mix up to five roles. You and the moderator have separate seats.')
+        for role,question in [('Practitioner','Would this work in everyday use?'),('Academic','Does the method support the conclusion?'),('Sceptic','Which sources disagree, and why?'),('Economist','Who gains, and what resources does it take?'),('Historian','What changed since earlier attempts?')]:
+            st.markdown(f'**{role}** · {question}')
+        st.write('Compare conflicting claims on the mind map. Check whether the sources studied different groups, dates or conditions. Build the outline around what the evidence supports, then review the original sources and flag unresolved questions before publishing.')
     st.subheader('Why research from several perspectives?')
     st.write('A practitioner asks how an idea works in practice. A sceptic asks what could go wrong. An economist asks who pays. Together, their questions can reveal gaps before the writing starts.')
     st.write('Ten Wikipedia editors compared articles on 20 topics. Two editors reviewed each pair. They preferred STORM in **26 of 40 comparisons (65%)** and the outline-based retrieval method (oRAG) in **14 (35%)**.')
@@ -85,24 +105,6 @@ def findings(st):
         direct.write('When and where did the opening ceremony take place?')
         planner.write('How did organisers get athletes to the ceremony, and how much did transport cost?')
         follow.write('The answer mentions athletes marching in the parade of nations. How did organisers decide which team marched first?')
-    st.subheader('Two ways to explore a question')
-    a,b=st.columns(2)
-    with a:
-        st.markdown('**STORM · Write an article**')
-        st.write('Follow interviews from different perspectives. Review the outline, check sources and refine the draft paragraph by paragraph.')
-        diagram(st,'storm-outline.png','STORM · Follow the numbered steps from topic selection to the revised outline.')
-    with b:
-        st.markdown('**Co-STORM · Join a round table**')
-        st.write('Choose a panel, listen to the discussion or ask a follow-up. Compare claims on the mind map and request a cited report.')
-        diagram(st,'costorm-map.jpg','Co-STORM · A question about AlphaFold 3 guides the panel and updates the mind map.')
-    st.caption('Use the full-screen control on either diagram for a closer look.')
-    with st.expander('Compare the two workflows'):
-        st.write('Follow the upper path for an article based on interviews. The lower path shows where you can join the conversation and steer the report.')
-        diagram(st,'storm-overview.png','Stanford’s overview of STORM and Co-STORM.')
-    with st.expander('How to check a draft from five perspectives'):
-        for role,question in [('Practitioner','Would this work in everyday use?'),('Academic','Does the method support the conclusion?'),('Sceptic','Which sources disagree, and why?'),('Economist','Who gains, and what resources does it take?'),('Historian','What changed since earlier attempts?')]:
-            st.markdown(f'**{role}** · {question}')
-        st.write('Compare conflicting claims on the mind map. Check whether the sources studied different groups, dates or conditions. Build the outline around what the evidence supports, then review the original sources and flag unresolved questions before publishing.')
 
 def rating(topic):
     words=set(re.findall(r'\w+',topic.lower()))

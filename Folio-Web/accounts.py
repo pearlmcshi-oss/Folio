@@ -30,9 +30,45 @@ def client():
     creds=Credentials.from_service_account_info(dict(st.secrets['firestore_service']))
     return firestore.Client(project=creds.project_id,credentials=creds)
 
+def track_page(page,studio=''):
+    """Only constant route names may enter the analytics script."""
+    routes={'Sign in':'sign-in','Home':'home','Discover':'discover','My Library':'library',
+            'Source Library':'sources','Settings & Help':'settings','Support':'support',
+            'Conversation':'workspace/conversation','Mind Map':'workspace/map',
+            'Outline':'workspace/outline','Article':'workspace/article','Sources':'workspace/sources'}
+    routes['New Session']={'storm':'new-article','costorm':'roundtable','articles':'my-articles'}.get(studio,'research-desk')
+    if page not in routes:return
+    st.html("""<script>
+    (() => {
+      const route = "FOLIO_ROUTE";
+      if (window.folioLastRoute === route) return;
+      const first = !window.folioLastRoute;
+      const locationFor = name => window.location.origin + '/' + name;
+      const details = {
+        page_title: 'Folio · ' + route.replace(/[-/]/g,' '),
+        page_location: locationFor(route),
+        page_referrer: first ? '' : locationFor(window.folioLastRoute)
+      };
+      window.folioLastRoute = route;
+      const layer = window.dataLayer = window.dataLayer || [];
+      window.gtag = window.gtag || function(){layer.push(arguments)};
+      window.gtag('set', details);
+      if (first) {
+        layer.push({'gtm.start':Date.now(),event:'gtm.js'});
+        const script = document.createElement('script');
+        script.async = true;
+        script.referrerPolicy = 'no-referrer';
+        script.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-5L9Z63DG';
+        document.head.appendChild(script);
+      }
+      layer.push({event:'folio_page_view',folio_page:route,...details});
+    })();
+    </script>""".replace('FOLIO_ROUTE',routes[page]),unsafe_allow_javascript=True)
+
 def authenticate():
     if not st.user.get('is_logged_in',False):
         import study
+        track_page('Sign in')
         study.intro(st,False)
 
         if 'Gemini' in CHAT:
@@ -54,6 +90,7 @@ def authenticate():
             st.write('Search queries go to the selected services. AI writing sends your prompts and evidence to your chosen provider. You can search without a model key. AI keys pass through the server for this session. Never enter a key you cannot trust the operator with.')
             st.write('Use My Library to delete projects. Free hosting and database limits are shared. Keep the tab open during research and download important work.')
         st.divider()
+        st.caption('Folio uses Google Tag Manager for page analytics. The page event uses screen names and excludes research text and account details.')
         study.findings(st)
         if configured and st.button('Sign in to start researching',type='primary'):st.login()
         st.stop()

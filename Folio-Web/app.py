@@ -650,6 +650,7 @@ def workspace(p,j):
         elif review and p['outline']:S['view'+p['id']]='Outline'
     if st.query_params.get('view')=='article' and p['versions']:S.setdefault('view'+p['id'],'Article')
     view=st.radio('Workspace',['Conversation','Mind Map','Outline','Article','Sources'],index=4 if p.get('source_first') and not p['turns'] else 0,horizontal=True,key='view'+p['id'],label_visibility='collapsed')
+    desk.track_page(view)
     left=st.container()
     with st.expander(f"Log & usage · {len(p['sources'])} sources"):
         st.json(p['usage'])
@@ -789,6 +790,7 @@ def workspace(p,j):
                 if q in str(a).casefold():
                     if i in other:st.caption('Outside the topic filter · kept for earlier versions')
                     source(p,i,busy,'src')
+desk.track_page(S.page,S.studio)
 items=[row for row in desk.library() if not row[0].get('test')]
 with st.sidebar:
     web_ui.brand()
