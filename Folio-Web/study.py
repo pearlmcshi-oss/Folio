@@ -30,22 +30,55 @@ def findings(st):
     """Public tour shared by the signed-out welcome screen and Home."""
     st.subheader('Why research from several perspectives?')
     st.write('A practitioner asks how an idea works in practice. A sceptic asks what could go wrong. An economist asks who pays. Together, their questions can reveal gaps before the writing starts.')
-    st.write('Stanford asked experienced Wikipedia editors to compare articles on 20 topics. Each pair had two reviewers. The bars show how often editors gave a score of at least 4 out of 7.')
-    cards=[]
-    for metric,baseline,storm in [('Organisation',45,70),('Coverage',57.5,67.5)]:
-        rows=''.join(f'<div class="rating-line"><span>{method}</span><b>{rate}%</b></div><div class="rating-track"><i style="width:{rate}%"></i></div>'
-                     for method,rate in [('Outline + retrieval',baseline),('STORM',storm)])
-        cards.append(f'<div><b>{metric}</b>{rows}</div>')
-    st.html('<div class="study-results">'+''.join(cards)+'</div>')
-    st.caption('The comparison used an outline-driven retrieval system (oRAG). The organisation difference was statistically significant. The coverage difference was less certain. These results describe the study, not a performance guarantee for Folio.')
-    st.markdown('[Stanford’s evaluation · Table 6](https://arxiv.org/html/2402.14207v1#S5.T6)')
+    st.write('Ten Wikipedia editors compared articles on 20 topics. Two editors reviewed each pair. They preferred STORM in **26 of 40 comparisons (65%)** and the outline-based retrieval method (oRAG) in **14 (35%)**.')
+    st.caption('Share of ratings at or above 4 on a 7-point scale')
+    # Shao et al., Table 6. Each pair of columns is ordered oRAG, STORM.
+    ratings=[('Organisation',45,70,3.25,4.00,0.005),('Coverage',57.5,67.5,3.58,4.00,0.084),
+             ('Interest',57.5,70,3.63,4.03,0.077),('Relevance',62.5,65,3.93,4.15,0.347),
+             ('Verifiability',67.5,67.5,3.85,3.80,0.843)]
+    def rating_card(metric,baseline,storm,*_):
+        rows=''.join(f'<div class="rating-line"><span>{method}</span><b>{rate}%</b></div><div class="rating-track"><i class="{kind}" style="width:{rate}%"></i></div>'
+                     for method,rate,kind in [('Outline + retrieval',baseline,'comparison'),('STORM',storm,'storm-bar')])
+        return f'<div><b>{metric}</b>{rows}</div>'
+    st.html('<div class="study-results">'+''.join(rating_card(*r) for r in ratings[:2])+'</div>')
+    st.caption('Only organisation showed a statistically significant difference at the 5% level. Both methods reached the same threshold rate for verifiability.')
+    with st.expander('Human evaluation · All five criteria'):
+        st.html('<div class="study-results">'+''.join(rating_card(*r) for r in ratings[2:])+'</div>')
+        st.markdown('**Average editor scores out of 7**')
+        st.markdown('| Criterion | oRAG | STORM | p-value |\n|---|---:|---:|---:|\n' +
+                    '\n'.join(f'| {name} | {a:.2f} | {b:.2f} | {p:.3f} |' for name,_,_,a,b,p in ratings))
+    st.markdown('[Shao et al. (2024) · Human evaluation, Table 6, p. 7](https://arxiv.org/pdf/2402.14207#page=7)')
+
+    st.markdown('### Where did editors find STORM useful?')
+    st.write('The same 10 editors answered a separate survey. All ten saw a use for STORM before writing. Fewer expected it to help the wider Wikipedia community.')
+    survey=[('Planning before writing',10),('Editing an article on a new topic',8),('Helping the Wikipedia community',7)]
+    lines=[]
+    for task,count in survey:
+        dots=''.join('<i class="storm-bar"></i>' if i<count else '<i></i>' for i in range(10))
+        lines.append(f'<div class="survey-line"><span>{task}</span><div aria-hidden="true">{dots}</div><b>{count}/10</b></div>')
+    st.html('<div class="recall-chart"><b>Editors who agreed</b>'+''.join(lines)+'</div>')
+    st.caption('Each green mark represents one editor who agreed. Grey includes neutral and negative responses. Seven editors also flagged problems with tone or neutrality. These results describe STORM in this study, not Folio or Co-STORM.')
+    st.markdown('[Shao et al. (2024) · Usefulness survey and editor feedback, Figure 3, p. 8](https://arxiv.org/pdf/2402.14207#page=8)')
+
     st.subheader('What follow-up questions add')
     st.write('The researchers checked how many named entities from reference section headings appeared in each generated outline. Higher recall means the outline covered more of those names.')
     rows=[('Direct generation',34.78),('Retrieval (RAG)',42.38),('Expanded retrieval',43.53),
           ('STORM',45.91),('Without perspectives',42.70),('Without conversation',39.30)]
-    bars=''.join(f'<div class="recall-row"><span>{name}</span><div><i style="width:{value*2}%"></i></div><b>{value:.2f}%</b></div>' for name,value in rows)
-    st.html(f'<div class="recall-chart"><b>Heading entity recall · GPT-4</b>{bars}<small>Scale from 0% to 50%</small></div>')
-    st.markdown('[Read the STORM study](https://aclanthology.org/2024.naacl-long.347/) · [See the outline comparison in Table 3](https://arxiv.org/html/2402.14207v1#S4.T3)')
+    def chart(title,rows,maximum,unit):
+        bars=[]
+        for name,value in rows:
+            kind='storm-bar' if name=='STORM' else 'comparison'
+            bars.append(f'<div class="recall-row"><span>{name}</span><div><i class="{kind}" style="width:{100*value/maximum}%"></i></div><b>{value:.2f}{unit}</b></div>')
+        st.html(f'<div class="recall-chart"><b>{title}</b>'+''.join(bars)+f'<small>Scale from 0{unit} to {maximum}{unit}</small></div>')
+    chart('Heading entity recall · GPT-4',rows,50,'%')
+    st.markdown('[Shao et al. (2024) · Outline comparison, Table 3, p. 6](https://arxiv.org/pdf/2402.14207#page=6)')
+    with st.expander('How many sources did STORM find, and did they support the claims?'):
+        st.write('With the same number of questions, the full method collected more distinct references. These counts include sources gathered during research, even if the article never cited them.')
+        chart('Average unique references collected',[('STORM',99.83),('Without perspectives',54.36),('Without conversation',39.56)],100,'')
+        st.markdown('[Source collection · Table 5, p. 7](https://arxiv.org/pdf/2402.14207#page=7)')
+        st.write('An automated evaluator (Mistral 7B-Instruct) judged **84.83% of sentences** supported by citations (recall). It scored citation precision at **85.18%**. These checks estimate support from the cited text. You still need to verify the sources.')
+        st.markdown('[Automated citation evaluation · Table 4, p. 7](https://arxiv.org/pdf/2402.14207#page=7)')
+    st.caption('Research source · Shao et al., Assisting in Writing Wikipedia-like Articles From Scratch with Large Language Models, NAACL 2024. [Published paper](https://aclanthology.org/2024.naacl-long.347/)')
     with st.container(border=True):
         st.markdown('**One topic, three ways to ask** · 2022 Winter Olympics opening ceremony')
         direct,planner,follow=st.tabs(['Direct question','Event planner','Follow-up'])

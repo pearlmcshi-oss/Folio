@@ -211,14 +211,23 @@ h1,h2{font-family:Georgia,serif!important;font-weight:500!important;letter-spaci
 .study-results strong{font:600 42px Georgia,serif;color:var(--leaf);margin-right:6px}
 .recall-row{display:grid;grid-template-columns:175px 1fr 60px;align-items:center;gap:14px;font-size:14px;margin:13px 0;font-variant-numeric:tabular-nums}
 .recall-row>div{background:var(--edge);border-radius:6px}
-.recall-row i{display:block;height:12px;background:#639e90;border-radius:6px}
-.recall-row:nth-of-type(4) i{background:#bf405a}
-.recall-row:nth-of-type(4){font-weight:700}
+.recall-row i{display:block;height:12px;background:var(--comparison-bar);border-radius:6px}
+
+.recall-row:has(.storm-bar){font-weight:700}
 .recall-row b{text-align:right}
 @media(max-width:600px){.study-results{gap:8px}.study-results>div,.recall-chart{padding:12px}.study-results strong{display:block;font-size:32px}.recall-row{grid-template-columns:100px 1fr 52px;gap:6px;font-size:13px}}
 
 .rating-line{display:flex;justify-content:space-between;gap:8px;margin:14px 0 5px;font-size:14px;font-variant-numeric:tabular-nums}
 .rating-track{background:var(--edge);border-radius:7px}
-.rating-track i{display:block;height:13px;border-radius:7px;background:#639e90}
-.rating-track:last-child i{background:#bf405a}
+.rating-track i{display:block;height:13px;border-radius:7px;background:var(--comparison-bar)}
+
 @media(max-width:600px){.study-results{grid-template-columns:1fr}}
+
+.stApp{--comparison-bar:#899098;--storm-bar:#11805c}
+@media(prefers-color-scheme:dark){.stApp{--comparison-bar:#a7adb3;--storm-bar:#48d7a2}}
+.survey-line{display:grid;grid-template-columns:1fr minmax(160px,38%) 55px;gap:14px;align-items:center;margin-top:14px;font-size:14px}
+.survey-line div{display:grid;grid-template-columns:repeat(10,1fr);gap:5px}
+.survey-line i{height:15px;background:var(--comparison-bar);border-radius:4px}
+.survey-line b{text-align:right;font-variant-numeric:tabular-nums}
+.recall-chart .storm-bar,.rating-track .storm-bar{background:var(--storm-bar)}
+@media(max-width:600px){.survey-line{grid-template-columns:1fr auto;gap:6px}.survey-line div{grid-row:2;grid-column:1/-1}}
