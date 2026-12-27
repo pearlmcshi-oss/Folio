@@ -362,9 +362,6 @@ def execute(j,action,arg):
             max_search_queries_per_turn=2,search_top_k=c['k'],retrieve_top_k=c['k'])
         runner=k.STORMWikiRunner(args,cfg,rm)
         curation=runner.storm_knowledge_curation_module
-        from answers import Interviews
-        interviews=Interviews(j,rm,Model('Interview'),section_body,focus_terms(topic),k.Information)
-        curation.conv_simulator.topic_expert.forward=interviews.forward
         generate=curation._get_considered_personas
         def perspectives(topic,max_num_persona):
             if planned:return [f'{name}: {focus}' for name,focus in planned]
@@ -379,18 +376,33 @@ def execute(j,action,arg):
             return mapped(t['agent_utterance'],m)
 
         def recover_answers():
+            from search import keywords
             fixed=0
+            subject=focus_terms(topic)
             for pos,t in enumerate(interview_turns(p)):
                 if not unanswered(t) and all(on_topic(topic,r) for r in t['search_results']):continue
+                terms=[w for w in keywords(t['user_utterance']) if w not in keywords(subject) and len(w)>3]
+                query=' '.join([subject]+terms[:3])
                 j.event('Checking the question against a focused search')
-                reply,queries,rows=interviews.ask(t['user_utterance'])
-                if not reply:
-                    t.update(retry_results=rows,retry_queries=queries)
+                rows=rm(query)
+                if not rows and query!=subject:
+                    query=subject
+                    rows=rm(query)
+                rows=rows[:c['k']]
+                if not rows:continue
+                snippets='\n'.join(f"[{i}] {a['title']} — {a['snippets'][0][:950]}" for i,a in enumerate(rows,1))
+                reply=Model('Interview')(f"Topic: {topic}\nQuestion: {t['user_utterance']}\nEvidence:\n{snippets}\n"
+                    "Answer the specific question in 2–4 sentences. Start with the supporting source number in square brackets, for example [1]. "
+                    "Separate interpretation from fact. If none of the evidence is relevant, say I cannot answer this question.")[0]
+                reply=section_body(reply,len(rows))
+                if not re.search(r'\[\d+\]',reply) or declined(reply):
+                    t.update(retry_results=rows,retry_queries=[query])
+                    j.event('Still unanswered · no supported answer')
                     continue
                 p.setdefault('interview_archive',[]).append(dict(t))
                 question=t['user_utterance']
                 t.clear()
-                t.update(agent_utterance=reply,user_utterance=question,search_queries=queries,search_results=rows)
+                t.update(agent_utterance=reply,user_utterance=question,search_queries=[query],search_results=rows)
                 p['turns'][2*pos+1]=['AI respondent',answer(t)]
                 p['stale']=bool(p['versions'])
                 fixed+=1
@@ -412,6 +424,7 @@ def execute(j,action,arg):
                 for t in item['dlg_turns']:
                     p['turns'].extend([['AI interviewer · '+item['perspective'],t['user_utterance']],['AI respondent',answer(t)]])
             j.event('Interviews saved')
+            recover_answers()
         if not co and not p['outline'] and all(unanswered(t) for t in interview_turns(p)):
             raise Stop('No interview produced an answer. Check your sources and retry unanswered questions.')
         if not p['outline'] and not co:

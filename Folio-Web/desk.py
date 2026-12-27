@@ -186,8 +186,10 @@ class Job:
         with self.lock:
             self.guard()
             c=self.c
-            price=0 if free else (c['rate']*tokens/1000000 if tokens else c['searchrate'])
+            price=0 if free else (c.get('backups',{}).get(name,c['rate'])*tokens/1000000 if tokens else c['searchrate'])
             approved=name in ('Gemini','Groq','You.com') and name in c.get('credit_services',[])
+            if name in c.get('backups',{}):
+                approved=c.get('switch') and c['backups'][name]==0
             if not free and (c['free'] or not price and not (c['unknown'] or approved)):
                 self.failure=name+' · unknown price or free-only block. Set estimated rates or allow unpriced calls.'
             if self.calls>=c['calls'] or self.tokens+tokens>c['tokens'] or self.cost+price>c['budget']:

@@ -16,6 +16,10 @@ def credential(name,base=''):
     k='cfg_secret'+tag
     def clear_approval():
         S.pop('approve_'+name,None)
+        S.pop('cfg_backup_ok_'+name,None)
+        for field in list(S):
+            if field.startswith('cfg_backups_') and name in S[field]:
+                S[field]=[n for n in S[field] if n!=name]
     val=st.text_input(name+' API key',type='password',key=k,on_change=clear_approval)
     return val.strip()
 
@@ -150,7 +154,8 @@ def setup(help_page=False,summary=None,search_only=False):
             if name==LITE:
                 st.caption('Short sections · one round per perspective · first two specialists only. Lite has its own daily allowance and shares the site budget.')
             else:
-                st.caption('Reached your daily limit? Choose Folio Lite above for a separate allowance within the shared site budget.')
+                st.caption('Spare site capacity can add one research job and three discussion turns. Folio Lite has a separate daily allowance.')
+                st.button('Switch to Folio Lite',on_click=lambda: S.update(cfg_chat=LITE))
             if st.button('Check my remaining allowance'):
                 desk.show_allowance(name)
         elif name not in LOCAL:keys[name]=credential(name,base+(c['model'].split('/')[0] if name=='Manual LiteLLM' else ''))
@@ -210,6 +215,9 @@ def setup(help_page=False,summary=None,search_only=False):
             if st.checkbox(f'I checked my {service} {plan} and allow unpriced {service} requests outside the dollar cap',
                            key='approve_'+service,help='Folio cannot verify your balance. Paid accounts may incur charges. Keep billing disabled if you want to avoid charges.'):
                 c['credit_services'].append(service)
+    if not search_only:
+        from routing import controls
+        controls(st,c,keys)
     model_display='Search only · no AI model needed' if search_only else name+' / '+c['model'].partition('/')[2]
     if name in PROVIDERS and not search_only:model_display=name+(' · up to $0.05 shared per job' if name==LITE else ' · up to $0.10 shared per job')
     (summary if summary is not None else st).caption(f"{model_display}  ·  {' → '.join(order(c))}  ·  {c['calls']} calls  ·  {c['tokens']:,} tokens  ·  "+('Free-only' if c['free'] else f"USD {c['budget']:.2f} estimated cap"))

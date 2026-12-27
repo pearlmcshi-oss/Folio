@@ -13,6 +13,13 @@ LITE_CENTS=5
 MODEL='gpt-5.4-nano'
 DAY=timezone(timedelta(hours=8))
 LIMITS={'research':3,'discussion':15}
+EXTRA={'research':1,'discussion':3}
+
+class Exhausted(Stop):
+    """Only a confirmed lack of capacity permits another route."""
+
+class Unavailable(Stop):
+    """A transient failure, never a permission or safety rejection."""
 
 def daily_limits(name,settings,email):
     if name==LITE:return LITE_LIMITS
@@ -39,17 +46,21 @@ def plan(action,arg,name=NAME):
         return 'discussion',count,cents
     return 'research',1,cents
 
-def allocate(person,site,day,job,cap,limits=LIMITS):
+def allocate(person,site,day,job,cap,limits=LIMITS,bonus=False):
     kind,count,cents=job
     today=day.isoformat()
     user=dict(person) if person.get('day')==today else {'day':today}
-    if user.get(kind,0)+count>limits[kind]:
-        name,other=(LITE,NAME) if limits==LITE_LIMITS else (NAME,LITE)
-        raise Stop(f'Daily {name} {kind} limit exceeded. Check {other} in Research settings → Chat provider or wait until midnight Singapore time.')
     first=(day-timedelta(days=30)).isoformat()
-    ledger={k:v for k,v in site.get('days',{}).items() if k>=first}
+    ledger={k:v for k,v in site.get('days',{}).items() if first<=k<=today}
+    # Allow modest overflow only within half the daily pace, leaving headroom
+    # for regular users. Both reads and writes are in the same transaction.
+    spare=(bonus and ledger.get(today,0)+cents<=cap//62
+           and sum(ledger.values())+cents<=cap-cap//31)
+    if user.get(kind,0)+count>limits[kind]+(EXTRA[kind] if spare else 0):
+        name,other=(LITE,NAME) if limits==LITE_LIMITS else (NAME,LITE)
+        raise Exhausted(f'Daily {name} {kind} limit exceeded. Check {other} in Research settings → Chat provider or wait until midnight Singapore time.')
     if sum(ledger.values())+cents>cap:
-        raise Stop('Folio AI has reached its shared allowance. Use a personal key or choose Find sources.')
+        raise Exhausted('Folio AI has reached its shared allowance. Use a personal key or choose Find sources.')
     ledger[today]=ledger.get(today,0)+cents
     user[kind]=user.get(kind,0)+count
     return user,{'days':ledger}
@@ -58,7 +69,7 @@ def allocate(person,site,day,job,cap,limits=LIMITS):
 def reserve(transaction,account,site,job,cap,limits=LIMITS):
     person=account.get(transaction=transaction).to_dict() or {}
     total=site.get(transaction=transaction).to_dict() or {}
-    user,ledger=allocate(person,total,datetime.now(DAY).date(),job,cap,limits)
+    user,ledger=allocate(person,total,datetime.now(DAY).date(),job,cap,limits,bonus=limits!=LITE_LIMITS)
     transaction.set(account,user)
     transaction.set(site,ledger)
 
@@ -108,6 +119,8 @@ def complete(j,messages,limit,test):
                 headers={'Authorization':'Bearer '+j.keys[name]},timeout=(10,100),
                 allow_redirects=False,json=dict(model=MODEL,messages=messages,store=False,
                     reasoning_effort='none',max_completion_tokens=limit))
+        if response.status_code in (429,500,502,503,504):
+            raise Unavailable(f'{name} temporarily unavailable (HTTP {response.status_code}).')
         if response.status_code!=200:
             raise Stop({401:'Folio AI key rejected. Ask the owner to check Streamlit Secrets.',
                         403:'Folio AI needs permission to use this model and Chat Completions.',
@@ -118,6 +131,9 @@ def complete(j,messages,limit,test):
         if not reply:raise Stop('Folio AI returned an empty answer.')
         with j.lock:j.p['usage'][name]['reported']+=result.get('usage',{}).get('total_tokens',0)
         return [reply]
+    except Unavailable:raise
+    except (requests.Timeout,requests.ConnectionError):
+        raise Unavailable(name+' connection failed.') from None
     except Stop as exc:
         j.failure=str(exc)
         raise

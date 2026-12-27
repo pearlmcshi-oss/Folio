@@ -161,8 +161,7 @@ def search_cached(search,query,exclude,kwargs,fetch):
         return fetch(query,exclude,**kwargs)
     with search.lock:
         fields=['mode','wiki','domains','start','end','k','limit','multi','strict']
-        key=digest(p['topic'],query,order(c),[c.get(k) for k in fields],sorted(exclude or []),
-                   sorted(kwargs.get('required_terms') or []))
+        key=digest(p['topic'],query,order(c),[c.get(k) for k in fields],sorted(exclude or []))
         refs=lookup(p.get('_queries',{}),key,21600)
         if refs:
             rows=[p['sources'].get(i) for i in refs]

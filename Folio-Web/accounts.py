@@ -65,6 +65,8 @@ def store():
 
 def pack(p):
     data=zlib.compress(json.dumps(p,ensure_ascii=False,default=str).encode())
+    if len(data)>950000 and ('_answers' in p or '_queries' in p):
+        return pack({k:v for k,v in p.items() if k not in ('_answers','_queries')})
     if len(data)>950000:raise Stop('Project too large for cloud storage. Export your existing work and start a new project.')
     return data
 
@@ -195,14 +197,15 @@ def launch(p,c,keys,action,arg=''):
         try:run_job(owner,p,job,c,keys,action,arg)
         finally:pool.release()
     try:
-        from shared_ai import PROVIDERS,LITE,authorize,lite_config
-        if c['chat'] in PROVIDERS:
-            if c['chat']==LITE and action not in ('Search','Embeddings'):
-                c=lite_config(c)
-                if action=='Panel':
-                    roles=[line for line in arg['roles'].splitlines() if line.strip()]
-                    arg=dict(arg,roles='\n'.join(roles[:2]))
-            keys=authorize(owner,c,keys,action,arg,st.secrets.get('folio_ai',{}),verified_email())
+        from routing import prepare,PROVIDERS
+        primary=c['chat']
+        settings=st.secrets.get('folio_ai',{}) if primary in PROVIDERS else {}
+        # Article follow-ups retrieve sources only. Co-STORM asks the model.
+        route_action='Search' if action=='Ask' and not p['co'] else action
+        c,keys,arg=prepare(owner,c,keys,route_action,arg,settings,verified_email())
+        if c['chat']!=primary:
+            p['events']=p['events']+[f"Allowance reached · switched from {primary} to {c['chat']}"]
+            st.toast('Switched to '+c['chat']+' for this job')
         owner.write(p['id'],p,job)
         threading.Thread(target=task,daemon=True).start()
     except Exception:
