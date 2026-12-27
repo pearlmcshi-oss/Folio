@@ -10,6 +10,36 @@ QUESTIONS=[
     'How does bilingual reading shape vocabulary?',
 ]
 LOGO="""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="38" height="38" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#11685c"/><path d="M8 12q6 0 11 5v14q-5-5-11-5zM32 12q-6 0-11 5v14q5-5 11-5z" fill="#f6ffed"/><path d="M17 13Q16 6 25 6Q25 13 17 13" fill="#a9ddab"/></svg>"""
+def back_to_top():
+    # Static script only. Older local Streamlit releases render HTML inside an iframe.
+    import inspect
+    script='''<script>
+    (() => {
+      const doc = window.parent.document;
+      const main = doc.querySelector('[data-testid="stMain"], .stMain');
+      if (!main || main.querySelector('#folio-top')) return;
+      const button = doc.createElement('button');
+      button.id = 'folio-top';
+      button.type = 'button';
+      button.textContent = '↑ Back to top';
+      button.style.cssText = 'position:fixed;bottom:24px;right:24px;z-index:99;border:1px solid #d4b276;border-radius:30px;padding:10px 18px;background:#103e37;color:white;box-shadow:0 3px 12px #0003;cursor:pointer;font:600 14px system-ui';
+      const update = () => button.style.display = main.scrollTop >= main.clientHeight ? 'block' : 'none';
+      button.onclick = () => {
+        main.scrollTo({top:0,behavior:window.parent.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+        main.focus({preventScroll:true});
+      };
+      main.appendChild(button);
+      main.addEventListener('scroll',update,{passive:true});
+      new ResizeObserver(update).observe(main);
+      update();
+    })();
+    </script>'''
+    if 'unsafe_allow_javascript' in inspect.signature(st.html).parameters:
+        st.html(script,unsafe_allow_javascript=True)
+    else:
+        import streamlit.components.v1 as components
+        components.html(script,height=0)
+
 def brand():
     icon=b64encode(LOGO.encode()).decode()
     st.html('<a href="?studio=home" target="_self" class="folio-brand"><img width="38" height="38" alt="" src="data:image/svg+xml;base64,'+icon+'">Folio</a>')

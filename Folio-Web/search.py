@@ -217,7 +217,56 @@ def wiki_terms(topic,q):
     if not common and len(words)<3:return []
     return (common or words[:2])[:4]
 
+def paper_url(a):
+    """Prefer stable identifiers, even for older bookmarks with a publisher root URL."""
+    pmc=str(a.get('pmcid') or '').upper()
+    if re.fullmatch(r'PMC\d+',pmc):return 'https://pmc.ncbi.nlm.nih.gov/articles/'+pmc+'/'
+    doi=re.sub(r'^https?://(dx\.)?doi\.org/','',str(a.get('doi') or '').strip(),flags=re.I)
+    if re.fullmatch(r'10\.\d{4,9}/\S+',doi) and safe('https://doi.org/'+doi):
+        from urllib.parse import quote
+        return 'https://doi.org/'+quote(doi,safe='/;:()')
+    pmid=str(a.get('pmid') or '')
+    if pmid.isdigit():return 'https://pubmed.ncbi.nlm.nih.gov/'+pmid+'/'
+    src,ident=str(a.get('source') or ''),str(a.get('id') or '')
+    if re.fullmatch('[A-Z]+',src) and re.fullmatch(r'[\w.-]+',ident):
+        return f'https://europepmc.org/article/{src}/{ident}'
+    url=a.get('url','')
+    if safe(url) and (urlsplit(url).path.strip('/') or urlsplit(url).query):return url
+    return ''
+
+def catalogue(s,q,c,key,call):
+    n=c['k']
+    rows=[]
+    start,end=c.get('years',(1500,date.today().year))
+    sort=c.get('sort')
+    if s=='JSTOR':
+        params=dict(query=q,rows=n,filter=f'from-pub-date:{start},until-pub-date:{end}')
+        if sort:params.update(sort='published' if sort=='Newest first' else 'is-referenced-by-count',order='desc')
+        data=call('https://api.crossref.org/prefixes/10.2307/works',params)
+        for a in data['message']['items']:
+            doi=a.get('DOI','')
+            if not re.fullmatch(r'10\.2307/[\w.-]+',doi):continue
+            when='-'.join(str(v).zfill(2) for v in (field(a,'published.date-parts') or [[]])[0])
+            row=record((a.get('title') or [''])[0],'https://www.jstor.org/stable/'+doi.split('/')[1],
+                a.get('abstract'),', '.join(x.get('family','') for x in a.get('author',[])),when,
+                (a.get('container-title') or [''])[0],doi,kind='Paper',access='Abstract')
+            rows.append(dict(row,citations=a.get('is-referenced-by-count')))
+    else:
+        if not key:raise Stop('Enter a SerpApi key or use the Google Scholar link.')
+        params=dict(engine='google_scholar',q=q,num=min(n,20),api_key=key,as_ylo=start,as_yhi=end)
+        data=call('https://serpapi.com/search.json',params)
+        if data.get('error'):raise Stop('Scholar search failed. Check your SerpApi key and quota.')
+        for a in data.get('organic_results',[]):
+            if not safe(a.get('link','')):continue
+            info=a.get('publication_info') or {}
+            year=re.search(r'\b(?:1[5-9]|20)\d{2}\b',info.get('summary',''))
+            row=record(a.get('title'),a['link'],a.get('snippet'),', '.join(x.get('name','') for x in info.get('authors',[])),
+                       year[0] if year else '',kind='Paper')
+            rows.append(dict(row,citations=field(a,'inline_links.cited_by.total')))
+    return rows
+
 def fetch(s,q,c,key,call):
+    if s in ('JSTOR','Google Scholar'):return catalogue(s,q,c,key,call)
     n=c['k']
     if s=='Z-Library':return catalog_books(q,c,call)
     if s=='DuckDuckGo':
@@ -257,7 +306,7 @@ def fetch(s,q,c,key,call):
         terms=keywords(q)
         query=' '.join(terms[:7]) if fallback and terms else q
         data=call('https://www.ebi.ac.uk/europepmc/webservices/rest/search',dict(query=query,format='json',resultType='core',pageSize=n*3 if fallback else n))
-        rows=[record(a.get('title'),f"https://europepmc.org/article/{a['source']}/{a['id']}",a.get('abstractText'),a.get('authorString'),
+        rows=[record(a.get('title'),paper_url(a),a.get('abstractText'),a.get('authorString'),
             a.get('firstPublicationDate'),a.get('journalTitle'),a.get('doi'),a.get('pmid'),', '.join(field(a,'pubTypeList.pubType') or ['Paper']),'Abstract') for a in data['resultList']['result']]
         for row,item in zip(rows,data['resultList']['result']):row['citations']=item.get('citedByCount')
         return relevant_abstracts(rows,q,n) if fallback else rows
@@ -374,6 +423,10 @@ class Search:
 
     def _request(self,s,url,params=None,headers=None,post=False,xml=False,form=False,html=False):
         j=self.j
+        if s=='Z-Library':
+            from ingest import public_bytes
+            j.reserve(s,0,True)
+            return public_bytes(url,redirects=False)[0].decode('utf8','replace')
         if (not safe(url,True) or not url.startswith('https://')): raise ValueError()
         for attempt in range(2):
             j.reserve(s,0,s in FREE)

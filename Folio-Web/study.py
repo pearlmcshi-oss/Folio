@@ -132,7 +132,11 @@ def attach(p,rows):
         r['full_excerpt']=r['text']
         r['text']=passage(r['text'],content_terms(p['topic']),2400)
         i=merge(p['sources'],r,'Source Library')
-        p['sources'][i].update(attached=True,excluded=False,full_excerpt=r['full_excerpt'])
+        target=p['sources'][i]
+        old=target.get('full_excerpt','')
+        text=r['full_excerpt']
+        if old and old not in text:text=old if text in old else old+'\n\n'+text
+        target.update(attached=True,excluded=False,full_excerpt=text,text=passage(text,content_terms(p['topic']),2400))
     if sum(bool(a.get('attached')) for a in p['sources'].values())>5:raise Stop('This project already has attached sources. Select up to five in total.')
     p.pop('_queries',None)
 

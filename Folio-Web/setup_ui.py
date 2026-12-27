@@ -6,6 +6,8 @@ from shared_ai import PROVIDERS,LITE
 S=st.session_state
 
 def credential(name,base=''):
+    if name=='Google Scholar':
+        st.caption('Use a [SerpApi key](https://serpapi.com/google-scholar-api) for Google Scholar. Queries use your SerpApi quota.')
     if name=='Gemini':
         st.info('Google requires users to be 18+ and prohibits Gemini API use in apps likely to reach minors. Eligible adults can create a personal key in [Google AI Studio](https://aistudio.google.com/apikey). Check [terms](https://ai.google.dev/gemini-api/terms) and [free tier limits](https://ai.google.dev/gemini-api/docs/pricing).')
     elif name=='Groq':

@@ -13,6 +13,7 @@ import web_ui,study,ingest
 from pathlib import Path
 st.html(web_ui.styles())
 st.html('<style>'+Path(__file__).with_name('folio.css').read_text(encoding='utf8')+'</style>')
+web_ui.back_to_top()
 desk.authenticate()
 for key in list(S):
     if key.startswith('cfg_'):S[key]=S[key]
@@ -209,7 +210,7 @@ def new_session():
             with st.expander('Sources, citations and writing preferences',expanded=bool(S.get('cfg_use_library'))):
                 if st.checkbox('Use sources from my library',key='cfg_use_library'):
                     rows={a['id']:a for a in desk.saved_sources() if a.get('text')}
-                    selected=[rows[i] for i in st.multiselect('Attach saved sources',list(rows),format_func=lambda i:rows[i]['title'],max_selections=5)]
+                    selected=[rows[i] for i in st.multiselect('Attach saved sources',list(rows),format_func=lambda i:ingest.source_label(rows[i]),max_selections=5)]
                     if st.button('Add sources in Source Library'):go('Source Library')
                     library_only=st.checkbox('Use only the selected sources for evidence')
                     st.caption('Selected excerpts go to the chosen AI providers. They can influence search queries when web search is enabled.')
@@ -316,9 +317,14 @@ def source_library():
             if str(a.get('citations')).isdigit():st.caption('Cited by '+str(a['citations'])+' · count at save time')
             st.text('Saved '+a['saved'][:10]+' · '+a['topic'])
             if a['text']:
-                with st.expander('Saved excerpt'):st.text(readable(a['text']))
+                with st.expander('Saved full text' if a.get('library_mode')=='Full text' else 'Saved excerpt'):
+                    st.text(a['text'])
             link,remove=st.columns(2)
-            if safe(a['url']):link.link_button('View original ↗',a['url'])
+            from search import paper_url
+            from urllib.parse import urlsplit
+            original=a['url']
+            if safe(original) and not urlsplit(original).path.strip('/'):original=paper_url(a) or original
+            if safe(original):link.link_button('View original ↗',original)
             if remove.button('Remove bookmark',key='unsave'+a['id']):
                 desk.remove_source(a['id'])
                 st.rerun()
@@ -759,7 +765,7 @@ def workspace(p,j):
                     if st.button('Upload or find papers'):go('Source Library')
                     if st.checkbox('Choose saved excerpts'):
                         rows={a['id']:a for a in desk.saved_sources() if a.get('text')}
-                        extra=st.multiselect('Attach saved sources',list(rows),format_func=lambda i:rows[i]['title'],max_selections=5)
+                        extra=st.multiselect('Attach saved sources',list(rows),format_func=lambda i:ingest.source_label(rows[i]),max_selections=5)
                         st.caption('Used in future searches and outline-based drafts. Existing Co-STORM reports use their original map until you continue the conversation.')
                         if st.button('Attach to project',disabled=not extra):
                             study.attach(p,[rows[i] for i in extra])

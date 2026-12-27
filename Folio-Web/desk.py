@@ -23,7 +23,11 @@ def bookmark(source,topic):
     if re.fullmatch(r'folio:[0-9a-f]{64}',source['url']):url=source['url']
     if not url:raise Stop('This source has no usable link.')
     row={k:source.get(k,'') for k in ('title','authors','publication','date','doi','text','kind','pmid','citations')}
-    return dict(row,id=hashlib.sha256(url.encode()).hexdigest(),url=url,topic=topic,saved=now())
+    identity=url
+    if source.get('library_mode') in ('Excerpt','Full text'):
+        row['library_mode']=source['library_mode']
+        identity+='\n'+row['library_mode']+'\n'+row['text']
+    return dict(row,id=hashlib.sha256(identity.encode()).hexdigest(),url=url,topic=topic,saved=now())
 
 def bookmark_table(d):
     d.execute('create table if not exists bookmarks(id text primary key,data text,stamp text)')
