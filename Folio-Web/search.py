@@ -120,12 +120,26 @@ _FILLER=content_terms('specific significant major important different various cu
                       ' requested supplied material alone excerpts according based listed respective or'
                       ' authoring relevant relating including any has been do also used across within involved')
 
+# Keep requests about format, tone and sourcing out of the subject filter.
+_REQUEST=content_terms("well sourced mainstream discussed discussing regarding accurately summarize summarise "
+    "without making value judgments judgements framing neutral reliable reputable concrete directly specific "
+    "statement statements interview interviews reporting sources source coverage say said saying tell told")
+def evidence_hits(text,focus):
+    hits=content_terms(text)&focus
+    # An isolated 'body', 'image' or 'sex' in a plot synopsis is ambiguous.
+    for pair in ({'body','image'},{'sex','symbol'}):
+        if pair<=focus and not pair<=hits:hits-=pair
+    return hits
+
 def question_terms(topic,question):
     question=re.sub(r'\btrade[- ]offs?\b','tradeoff',question,flags=re.I)
     focus=content_terms(question)-content_terms(topic)-_FILLER
-    if not focus:return content_terms(question)-_FILLER or content_terms(topic)
+    if not focus:
+        words=content_terms(question)-_FILLER
+        return words-_REQUEST or words or content_terms(topic)
+    focus=focus-_REQUEST or focus
     terms=focus
-    for group in ('cost expense price spending', 'cause reason driver', 'economic economy economics',
+    for group in ('confidence confident','posing pose posed poses','cost expense price spending', 'cause reason driver', 'economic economy economics',
                   'framework strategy strategies policy doctrine approach plan',
                   'author institution ministry agency department university',
                   'vulnerability vulnerabilities exposure risk threat resilience',
@@ -393,6 +407,8 @@ class Search:
         self.lock=threading.RLock()
         self.invalid=set()
         self.wiki_cache={}
+        self.wiki_articles={}
+        self.at_capacity=False
 
     def wikipedia(self,q):
         j=self.j
@@ -415,6 +431,23 @@ class Search:
         if len(terms)>=2 and any(score(a)[0] and a['text'] for a in ranked):
             return [a for a in ranked if score(a)[0] or set(terms)<=set(keywords(a['title']+' '+a['text']))]
         return ranked
+
+    def wiki_passage(self,row,required):
+        """Look past the introduction for an exact subject match, once per page per job."""
+        lang=self.j.c.get('wiki','en')
+        url=row['url']
+        if (not re.fullmatch('[a-z-]{2,12}',lang) or urlsplit(url).hostname!=lang+'.wikipedia.org'
+                or subject_score(self.j.p['topic'],row['title'],'')==0):return row
+        if url not in self.wiki_articles:
+            self.j.event('Wikipedia · checking the article beyond its introduction')
+            self.wiki_articles[url]=''
+            data=self.request('Wikipedia',f'https://{lang}.wikipedia.org/w/api.php',
+                dict(action='query',titles=row['title'],prop='extracts',explaintext=1,format='json',formatversion=2))
+            pages=data.get('query',{}).get('pages',[])
+            if pages:self.wiki_articles[url]=pages[0].get('extract','')
+        text=passage(self.wiki_articles[url],required,1400)
+        if not evidence_hits(text,required):return row
+        return dict(row,text=text,access='Article passage')
 
     def request(self,*a,**kw):
         network.retrieving=True
@@ -478,7 +511,7 @@ class Search:
             for i,a in db.items():
                 if not a.get('attached') or i not in active or a['url'] in (exclude_urls or ()):continue
                 text=passage(a.get('full_excerpt') or a['text'],terms,1500)
-                if kwargs.get('required_terms') and not kwargs['required_terms'] & content_terms(text):continue
+                if kwargs.get('required_terms') and not evidence_hits(text,kwargs['required_terms']):continue
                 found[i]=dict(url=a['url'],title=a['title'],description=a['kind'],snippets=[text])
             if j.p.get('library_only'):return list(found.values())
             for q in dict.fromkeys(clean_query(x) for x in raw):
@@ -501,22 +534,36 @@ class Search:
                             len(focus & content_terms(pair[1]['title']+' '+pair[1]['text'])),pair[0]),reverse=True)
                         rejected=sum(not score for score,r in ranked)
                         if rejected:j.event(f'{s} · skipped {rejected} results without a topic match')
+                        checked_article=False
                         for score,r in ranked:
                             if len(found)-before>=c['k']:break
                             if not score:continue
-                            if required and not required & content_terms(r['text']):continue
                             if not r['url'] or r['url'] in (exclude_urls or []):continue
                             host=urlsplit(r['url']).hostname
                             domains=c['domains'].lower().replace(',',' ').split()
                             if domains and not any(host==d or host.endswith('.'+d) for d in domains):continue
                             if (c['start'] or c['end']) and (not re.fullmatch(r'\d{4}(-\d\d(-\d\d)?)?',r['date']) or
                                 r['date']<c['start'] or (c['end'] and r['date']>c['end'])):continue
-                            if len(active)>=c['limit'] and not any(a['url']==r['url'] for a in db.values()):continue
+                            if required and not evidence_hits(r['text'],required):
+                                if s!='Wikipedia' or checked_article:continue
+                                checked_article=True
+                                r=self.wiki_passage(r,required)
+                                if not evidence_hits(r['text'],required):continue
+                            if len(active)>=c['limit'] and not any(a['url']==r['url'] for a in db.values()):
+                                self.at_capacity=True
+                                continue
                             i=merge(db,r,s)
                             a=db[i]
                             if a['excluded'] or not a['text'] or not on_topic(topic,a) or a['url'] in (exclude_urls or []):continue
+                            text=a['text']
+                            if required and len(evidence_hits(r['text'],required))>len(evidence_hits(text,required)):
+                                text=r['text']
+                                if not a.get('attached') and text not in a['text']:
+                                    a['text']=(text+'\n'+a['text'])[:6000]
+                                    a['access']=r['access']
+                            if required and not evidence_hits(text,required):continue
                             active.add(i)
-                            found[i]=dict(url=a['url'],title=a['title'],description=a['kind'],snippets=[a['text']])
+                            found[i]=dict(url=a['url'],title=a['title'],description=a['kind'],snippets=[text])
                         j.event(f'{s} · {len(found)-before} new usable sources')
                         if len(found)>before and not c['multi']:break
                     except Stop: raise

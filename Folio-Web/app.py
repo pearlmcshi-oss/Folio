@@ -463,11 +463,13 @@ def discussion(p,busy,node='',links=()):
                     missing=desk.unanswered(turn) or any(not on_topic(p['topic'],r) for r in turn['search_results'])
                     if missing:
                         if busy and p.get('action')=='Retry interviews':st.text('Retry in progress. The previous response is below.')
+                        elif turn.get('retry_reason'):
+                            st.text(turn['retry_reason'])
                         elif hits:
                             from answers import saved_preview
                             preview=saved_preview(p['topic'],turn,hits)
                             st.text(preview or 'No passage addresses the question directly. Review the retrieved sources below.')
-                        else:st.text('No passage matched this question. Try a different source provider or broaden the date and domain filters.')
+                        else:st.text('No passage matched this question. Retry to search for the missing details.')
                         with st.expander('Original response and search queries'):
                             st.text(readable(t))
                             st.text('\n'.join(turn.get('retry_queries') or turn.get('search_queries') or []))
@@ -669,7 +671,7 @@ def workspace(p,j):
     interviews=desk.interview_turns(p)
     gaps=sum(desk.unanswered(t) or any(not on_topic(p['topic'],r) for r in t['search_results']) for t in interviews)
     if gaps and not busy:
-        actions.warning(f'{gaps} of {len(interviews)} interviews need better evidence. Try adding another search provider before retrying. Folio skips repeated AI attempts with the same failed evidence when reuse is on.')
+        actions.warning(f'{gaps} of {len(interviews)} interviews need better evidence. Retry searches for specific details in each question using your current settings. Answers that already have support stay in place.')
         if actions.button('Retry unanswered questions',icon=':material/refresh:'):run('Retry interviews')
     locked=False
     if p['versions'] and p['versions'][-1]['manual']:locked=not actions.checkbox('Create a new draft after manual edits · previous versions stay saved')

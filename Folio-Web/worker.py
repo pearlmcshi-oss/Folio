@@ -166,9 +166,19 @@ def retry_interviews(j,interviews):
         if not unanswered(t) and all(on_topic(p['topic'],r) for r in t['search_results']):continue
         j.event('Checking the question against a focused search')
         question=t['user_utterance']
-        reply,queries,rows=interviews.ask(question,perspective=angles[pos])
+        previous=list(t.get('search_queries') or [])+list(t.get('retry_queries') or [])
+        interviews.search.at_capacity=False
+        reply,queries,rows=interviews.ask(question,perspective=angles[pos],previous=previous)
         if not reply:
-            t.update(retry_results=rows,retry_queries=queries)
+            if getattr(interviews.search,'at_capacity',False):
+                reason='The project has reached Maximum sources. Raise it in Advanced settings or exclude an unused source.'
+            elif p.get('library_only'):
+                reason='This project uses only attached sources. Attach a passage that addresses this question.'
+            elif rows:
+                reason='The passages matched some keywords but did not support a cited answer.'
+            else:
+                reason='No passage matched this question. Check the searches below or attach a relevant passage.'
+            t.update(retry_results=rows,retry_queries=queries,retry_reason=reason)
             continue
         p.setdefault('interview_archive',[]).append(dict(t))
         t.clear()
@@ -460,7 +470,8 @@ def execute(j,action,arg):
         simulator.forward=interview
         native_answer=simulator.topic_expert.forward
         def respond(topic,question,ground_truth_url):
-            if name!='Folio Lite':
+            # Route long, multi-part questions through the evidence filter before spending tokens.
+            if name!='Folio Lite' and len(question.split())<22 and not re.search(r'\b(?:interviews?|statements?|remarks?)\b',question,re.I):
                 from answers import checked_reply,supported
                 from search import question_terms
                 output=native_answer(topic,question,ground_truth_url)
@@ -471,7 +482,7 @@ def execute(j,action,arg):
                 if supported(reply,rows,focus):
                     output.answer=reply
                     return output
-                j.event('STORM interview needs more evidence ? checking focused sources')
+                j.event('Checking more specific sources for this question')
             return interviews.forward(topic,question,ground_truth_url,active_role.get())
         simulator.topic_expert.forward=respond
         def perspectives(topic,max_num_persona):

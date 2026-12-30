@@ -48,11 +48,15 @@ def remove_source(key):
         bookmark_table(d)
         d.execute('delete from bookmarks where id=?',(key,))
 def declined(reply):
+    reply=reply.replace('*','').replace('_',' ')
     return bool(re.search(
         r"\b(?:i|we)\s+(?:cannot|can['’]t|can not|could not|am unable to|are unable to)\s+"
         r"(?:(?:definitively|reliably|fully|directly|confidently|accurately)\s+)?"
-        r"(?:answer|ansewr|find|identify|determine|rank|establish|verify|provide|name|list|say whether)\b"
-        r"|\bNO_EVIDENCE\b|^\W*no (?:relevant |supporting )?evidence\b"
+        r"(?:answer|ansewr|find|identify|determine|rank|establish|verify|provide|name|list|say whether|summari[sz]e|confirm|cite|substantiate|give|assess|support|extract)\b"
+        r"|\b(?:evidence|passages?|excerpts?|sources?|material|summary|text|entry)\b[^.!?\n]{0,100}"
+        r"\b(?:do(?:es)? not|don['’]t|doesn['’]t|fail(?:s)? to)\s+(?:include|mention|provide|address|contain|discuss|cover|answer|establish)\b"
+        r"|\b(?:neither (?:source|passage)|none of the (?:sources|excerpts))\s+(?:directly )?(?:address|mention|provide|discuss)"
+        r"|\bNO[ _]EVIDENCE\b|^\W*no (?:relevant |supporting )?evidence\b"
         r"|(?:insufficient|not enough) (?:evidence|information|context) to answer"
         r"|no usable sources came back",reply,re.I))
 

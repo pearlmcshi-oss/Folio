@@ -3,7 +3,7 @@ import re
 from difflib import SequenceMatcher
 from concurrent.futures import ThreadPoolExecutor,as_completed
 from registry import Stop,LOCAL
-from search import content_terms,keywords,location_focus,on_topic,question_terms,passage
+from search import evidence_hits,content_terms,keywords,location_focus,on_topic,question_terms,passage
 from answers import fallback,supported,checked_reply,GUIDANCE,queries_for
 from desk import declined
 
@@ -180,11 +180,25 @@ def run_panel(j,k,runner,rm,model,checkpoint,evidence,arg):
     queries=queries_for(p['topic'],focus,' '.join(keywords(p['topic'])[:4]))
     query=queries[0]
     if query and len(evidence())<j.c['limit']:
-        rm(query)
+        rm(query,required_terms=asked)
         if len(queries)>1 and len(evidence())<j.c['limit'] and not any(
-                asked & content_terms(r['text']) for r in evidence().values()):
-            rm(queries[1])
+                evidence_hits(r['text'],asked) for r in evidence().values()):
+            rm(queries[1],required_terms=asked)
     pool=list(evidence().values())
+    if asked:
+        relevant=[r for r in pool if evidence_hits(r.get('full_excerpt') or r['text'],asked)]
+        if relevant:
+            pool=relevant
+        elif question:
+            return 'No passage addressed this question. Ask about one detail or attach a relevant passage.'
+        else:
+            # A moderator can propose a tangent with no sources. Resume the last grounded discussion.
+            focus=next((t for r,t in reversed(history) if r=='You'),p['topic'])
+            asked=question_terms(p['topic'],focus)
+            if not any(evidence_hits(r['text'],asked) for r in pool):
+                focus=p['topic']
+                asked=content_terms(focus)
+            j.event('Moderator follow-up lacked evidence · returning to the previous topic')
     if not pool:raise Stop('No matching sources for the panel. Check search settings before continuing.')
     local=j.c['chat'] in LOCAL
     answers=[]
@@ -199,9 +213,9 @@ def run_panel(j,k,runner,rm,model,checkpoint,evidence,arg):
             ('ethic','ethics consent privacy representation')]:
             if re.search(fields,role,re.I):angle.update(content_terms(terms))
         def rank(a):
-            terms=content_terms(a['title']+' '+a['text'])
-            return len(asked & terms),len(angle & terms)
-        rows=[dict(r,text=passage(r['text'],asked,850))
+            text=a.get('full_excerpt') or a['text']
+            return len(evidence_hits(text,asked)),len(angle & content_terms(a['title']+' '+text))
+        rows=[dict(r,text=passage(r.get('full_excerpt') or r['text'],asked,850))
               for r in sorted(pool,key=rank,reverse=True)[:j.c['k']]]
         if local and rows:rows=rows[:1]
         refs='\n'.join(f"[{i}] {a['title']} — {a['text'][:850]}" for i,a in enumerate(rows,1))
@@ -226,7 +240,7 @@ def run_panel(j,k,runner,rm,model,checkpoint,evidence,arg):
         passages=[dict(snippets=[r['text']]) for r in rows]
         reply=checked_reply(reply,passages,asked,focus)
         if declined(reply) or not re.search(r'\[\d+\]',reply) or (
-                any(asked & content_terms(r['text']) for r in rows) and not supported(reply,passages,asked)):
+                asked and not supported(reply,passages,asked)):
             excerpt=fallback(passages,asked,focus)
             if excerpt:reply=excerpt
             elif not reply.endswith('?'):reply=''
