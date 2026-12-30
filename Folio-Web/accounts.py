@@ -58,7 +58,7 @@ def track_page(page,studio=''):
         const script = document.createElement('script');
         script.async = true;
         script.referrerPolicy = 'no-referrer';
-        script.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-5L9Z63DG';
+        script.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-5PRKTSR4';
         document.head.appendChild(script);
       }
       layer.push({event:'folio_page_view',folio_page:route,...details});
