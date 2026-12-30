@@ -10,13 +10,18 @@ LITE='Folio Lite'
 PROVIDERS=(NAME,LITE)
 LITE_LIMITS={'research':2,'discussion':5}
 LITE_CENTS=5
-MODEL='gpt-5.4-nano'
+MODEL='gpt-5.4-mini'
+LITE_MODEL='gpt-5.4-nano'
+STANDARD_CENTS=40
 DAY=timezone(timedelta(hours=8))
 LIMITS={'research':3,'discussion':15}
 EXTRA={'research':1,'discussion':3}
 
 class Exhausted(Stop):
     """Only a confirmed lack of capacity permits another route."""
+
+class SiteFull(Exhausted):
+    """Only the site reservation, never a user limit."""
 
 class Unavailable(Stop):
     """A transient failure, never a permission or safety rejection."""
@@ -38,7 +43,7 @@ def lite_config(c):
 
 def plan(action,arg,name=NAME):
     if action in ('Search','Embeddings'):return None
-    cents=LITE_CENTS if name==LITE else 10
+    cents=LITE_CENTS if name==LITE else STANDARD_CENTS
     if action=='Chat':return 'discussion',1,1
     if action in ('Next','Panel','Ask','Auto','Peer','Refine'):
         count=int(arg) if action=='Auto' else 1
@@ -60,7 +65,7 @@ def allocate(person,site,day,job,cap,limits=LIMITS,bonus=False):
         name,other=(LITE,NAME) if limits==LITE_LIMITS else (NAME,LITE)
         raise Exhausted(f'Daily {name} {kind} limit exceeded. Check {other} in Research settings → Chat provider or wait until midnight Singapore time.')
     if sum(ledger.values())+cents>cap:
-        raise Exhausted('Folio AI has reached its shared allowance. Use a personal key or choose Find sources.')
+        raise SiteFull('Folio AI has reached its shared allowance. Use a personal key or choose Find sources.')
     ledger[today]=ledger.get(today,0)+cents
     user[kind]=user.get(kind,0)+count
     return user,{'days':ledger}
@@ -71,6 +76,24 @@ def reserve(transaction,account,site,job,cap,limits=LIMITS):
     total=site.get(transaction=transaction).to_dict() or {}
     user,ledger=allocate(person,total,datetime.now(DAY).date(),job,cap,limits,bonus=limits!=LITE_LIMITS)
     transaction.set(account,user)
+    transaction.set(site,ledger)
+
+def backup_settings(settings):
+    secret=settings.get('backup_openai_api_key','').strip()
+    cap=settings.get('backup_budget_usd',180)
+    if not secret:return None
+    if not secret.startswith('sk-') or secret==settings.get('openai_api_key','').strip():
+        raise Stop('Configure a distinct backup OpenAI project key.')
+    if type(cap)!=int or not 1<=cap<=200:
+        raise Stop('Set backup_budget_usd to a whole number from 1 to 200.')
+    return secret,cap*100
+
+@firestore.transactional
+def reserve_retry(transaction,site,cents,cap):
+    # The first reservation already counted this user's job. Retain it since
+    # earlier requests in this job may have succeeded on the first account.
+    total=site.get(transaction=transaction).to_dict() or {}
+    _,ledger=allocate({},total,datetime.now(DAY).date(),('research',1,cents),cap)
     transaction.set(site,ledger)
 
 def authorize(owner,c,keys,action,arg,settings,email=''):
@@ -85,25 +108,65 @@ def authorize(owner,c,keys,action,arg,settings,email=''):
         raise Stop('Folio AI is currently disabled.')
     cap=settings.get('budget_usd',40)
     if type(cap)!=int or not 1<=cap<=40:raise Stop('Set budget_usd to a whole number from 1 to 40.')
+    backup=backup_settings(settings)
     try:
-        reserve(owner.db.transaction(),owner.account.collection('limits').document('lite' if name==LITE else 'shared'),
-                owner.db.collection('folioLimits').document('shared'),job,cap*100,daily_limits(name,settings,email))
+        account=owner.account.collection('limits').document('lite' if name==LITE else 'shared')
+        sites=owner.db.collection('folioLimits')
+        limits=daily_limits(name,settings,email)
+        try:
+            reserve(owner.db.transaction(),account,sites.document('shared'),job,cap*100,limits)
+        except SiteFull:
+            if not backup:raise
+            secret,backup_cap=backup
+            reserve(owner.db.transaction(),account,sites.document('backup'),job,backup_cap,limits)
     except Stop:raise
     except Exception:
         raise Stop('Cannot verify Folio AI allowance. No model request was sent.') from None
     clean[name]=secret
     return clean
 
+def credit_error(response):
+    if response.status_code!=429:return False
+    try:
+        return response.json()['error']['code'] in ('credit_balance_exhausted','insufficient_quota')
+    except (ValueError,KeyError,TypeError):
+        return False
+
+def request_backup():
+    # The parent checks the second budget before sending a key over stdin.
+    import sys
+    from pathlib import Path
+    Path('.request-backup').touch()
+    return json.loads(sys.stdin.readline())
+
+def send(j,name,payload):
+    for attempt in range(2):
+        with j.lock:key=j.keys[name]
+        with requests.Session() as session:
+            session.trust_env=False
+            response=session.post('https://api.openai.com/v1/chat/completions',
+                headers={'Authorization':'Bearer '+key},timeout=(10,100),
+                allow_redirects=False,json=payload)
+        if attempt or not credit_error(response):return response
+        with j.lock:
+            if j.keys[name]==key:
+                if not getattr(j,'backup_available',False):return response
+                j.backup_available=False
+                replacement=request_backup()
+                if not replacement:return response
+                j.keys[name]=replacement
+                j.event('Switched to the second shared Folio budget')
+
 def complete(j,messages,limit,test):
     name=j.c['chat']
     cents=plan('Chat' if test else 'Start','',name)[2]
-    # Conservative reservations at $0.20/M input and $1.25/M output.
+    # USD per million tokens, in cents. Standard mini and Lite nano.
     # Count UTF-8 bytes plus framing as an upper estimate of text tokens.
     if any(not isinstance(m.get('content'),str) for m in messages):
         raise Stop('Folio AI accepts text only.')
     size=len(json.dumps(messages,ensure_ascii=False).encode())+128+32*len(messages)
     # Units are 1/100 of a microdollar.
-    charge=size*20+limit*125
+    charge=size*20+limit*125 if name==LITE else size*75+limit*450
     with j.lock:
         total=getattr(j,'shared_charge',0)+charge
         if total>cents*1_000_000:
@@ -113,12 +176,10 @@ def complete(j,messages,limit,test):
         j.shared_charge=total
         j.p['usage'][name]['estimate']+=charge/100_000_000
     try:
-        with requests.Session() as session:
-            session.trust_env=False
-            response=session.post('https://api.openai.com/v1/chat/completions',
-                headers={'Authorization':'Bearer '+j.keys[name]},timeout=(10,100),
-                allow_redirects=False,json=dict(model=MODEL,messages=messages,store=False,
-                    reasoning_effort='none',max_completion_tokens=limit))
+        response=send(j,name,dict(model=LITE_MODEL if name==LITE else MODEL,
+            messages=messages,store=False,reasoning_effort='none',max_completion_tokens=limit))
+        if credit_error(response):
+            raise Unavailable(name+' shared credits unavailable. Check the site budgets and OpenAI balances.')
         if response.status_code in (429,500,502,503,504):
             raise Unavailable(f'{name} temporarily unavailable (HTTP {response.status_code}).')
         if response.status_code!=200:

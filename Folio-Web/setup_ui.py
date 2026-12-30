@@ -150,7 +150,7 @@ def setup(help_page=False,summary=None,search_only=False):
         c['model']=model
         if name in PROVIDERS:
             keys[name]='server-managed'
-            st.info('Shared GPT-5.4 nano · No personal API key needed. Prompts, excerpts and discussion text go to OpenAI. Avoid sensitive information.')
+            st.info(('Shared GPT-5.4 nano' if name==LITE else 'Shared GPT-5.4 mini')+' · No personal API key needed. Prompts, excerpts and discussion text go to OpenAI. Avoid sensitive information.')
             limits=desk.allowance(name)
             st.caption(f"{name} · {limits['research']} research jobs and {limits['discussion']} discussion turns daily. Resets at midnight Singapore time. Tests use one turn. Retries and failed jobs count.")
             if name==LITE:
@@ -221,7 +221,7 @@ def setup(help_page=False,summary=None,search_only=False):
         from routing import controls
         controls(st,c,keys)
     model_display='Search only · no AI model needed' if search_only else name+' / '+c['model'].partition('/')[2]
-    if name in PROVIDERS and not search_only:model_display=name+(' · up to $0.05 shared per job' if name==LITE else ' · up to $0.10 shared per job')
+    if name in PROVIDERS and not search_only:model_display=name+(' · up to $0.05 shared per job' if name==LITE else ' · up to $0.40 shared per job')
     (summary if summary is not None else st).caption(f"{model_display}  ·  {' → '.join(order(c))}  ·  {c['calls']} calls  ·  {c['tokens']:,} tokens  ·  "+('Free-only' if c['free'] else f"USD {c['budget']:.2f} estimated cap"))
     try:
         check(c,keys,'Search' if search_only else 'Run')

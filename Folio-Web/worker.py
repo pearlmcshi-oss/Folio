@@ -640,12 +640,15 @@ def main():
         if ip.is_global and not ip.is_multicast:return
         raise PermissionError('Non-public destination')
     import search
-    i,id_,c,keys,action,arg=json.load(sys.stdin)
+    i,id_,c,keys,action,arg,backup_available=json.loads(sys.stdin.readline())
     sys.addaudithook(guard)
+    import folio_monitor as monitor
+    monitor.setup()
     j=Job(i,id_,c,keys)
+    j.backup_available=backup_available
     outcome='done'
     try:
-        with personal_runtime(j,action):
+        with monitor.observe('Folio research', Stop), personal_runtime(j,action):
             status=execute(j,action,arg)
         j.guard()
     except Stop as e:
@@ -659,5 +662,6 @@ def main():
     except Exception as e:
         status=j.failure or f"{action} stopped ({type(e).__name__}) · inspect last stage and settings"
         outcome='paused' if status.startswith('Paused ·') else 'error'
+    monitor.flush()
     finish(i,id_,status,outcome)
 if __name__=='__main__':main()

@@ -86,6 +86,7 @@ def authenticate():
             st.warning('The site owner needs to configure Google sign-in.')
         st.caption('Keep cookies enabled to stay signed in on your device. Sign out on shared devices.')
         with st.expander('Privacy and free usage'):
+            st.caption('When enabled, Sentry receives error types, code locations, operation names and timings. Folio excludes prompts, papers and API keys from these reports.')
             st.write('Google provides your name, email and account identifier. Folio uses your account identifier to separate projects, discussions and templates in Firestore. The site owner administers that database. Do not enter confidential content.')
             st.write('Search queries go to the selected services. AI writing sends your prompts and evidence to your chosen provider. You can search without a model key. AI keys pass through the server for this session. Never enter a key you cannot trust the operator with.')
             st.write('Use My Library to delete projects. Free hosting and database limits are shared. Keep the tab open during research and download important work.')
@@ -240,7 +241,7 @@ def launch(p,c,keys,action,arg=''):
     job=uid()
     p=dict(p,status='Starting',outcome='running',action=action,local_cpu=False)
     def task():
-        try:run_job(owner,p,job,c,keys,action,arg)
+        try:run_job(owner,p,job,c,keys,action,arg,backup)
         finally:pool.release()
     try:
         from routing import prepare,PROVIDERS
@@ -249,6 +250,11 @@ def launch(p,c,keys,action,arg=''):
         # Article follow-ups retrieve sources only. Co-STORM asks the model.
         route_action='Search' if action=='Ask' and not p['co'] else action
         c,keys,arg=prepare(owner,c,keys,route_action,arg,settings,verified_email())
+        backup=None
+        if c['chat'] in PROVIDERS and keys.get(c['chat'])==settings.get('openai_api_key','').strip():
+            from shared_ai import backup_settings,plan
+            pool2=backup_settings(settings)
+            if pool2:backup=(*pool2,plan(route_action,arg,c['chat'])[2])
         if c['chat']!=primary:
             p['events']=p['events']+[f"Allowance reached · switched from {primary} to {c['chat']}"]
             st.toast('Switched to '+c['chat']+' for this job')
@@ -262,7 +268,7 @@ def launch(p,c,keys,action,arg=''):
 def slots():
     return threading.BoundedSemaphore(1)
 
-def run_job(owner,p,job,c,keys,action,arg):
+def run_job(owner,p,job,c,keys,action,arg,backup=None):
     """Each subprocess sees a scratch database containing only this project."""
     i=p['id']
     try:
@@ -273,16 +279,29 @@ def run_job(owner,p,job,c,keys,action,arg):
                 with con:
                     con.execute('create table projects(id primary key,data,stamp,job,cancel,heartbeat)')
                     con.execute('insert into projects values(?,?,?,?,0,?)',(i,json.dumps(p),now(),job,time.time()))
-                env={k:os.environ[k] for k in ('PATH','SYSTEMROOT','TEMP','TMP','LANG','LD_LIBRARY_PATH') if k in os.environ}
+                env={k:os.environ[k] for k in ('PATH','SYSTEMROOT','TEMP','TMP','LANG','LD_LIBRARY_PATH','SENTRY_DSN','SENTRY_ENVIRONMENT','SENTRY_RELEASE') if k in os.environ}
                 env.update(OPENBLAS_NUM_THREADS='1',OMP_NUM_THREADS='1',HOME=tmp,USERPROFILE=tmp,FOLIO_HOME=tmp,PYTHONUTF8='1',LITELLM_LOCAL_MODEL_COST_MAP='True',
                            HF_HUB_OFFLINE='1',DSP_CACHEBOOL='false',PYTHONHASHSEED='123')
                 start=time.monotonic()
                 with subprocess.Popen([sys.executable,str(Path(__file__).with_name('worker.py').resolve())],
                         cwd=tmp,env=env,stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) as proc:
                     try:
-                        proc.stdin.write(json.dumps([i,job,c,keys,action,arg]).encode())
-                        proc.stdin.close()
+                        def write_line(value):
+                            proc.stdin.write((json.dumps(value)+'\n').encode())
+                            proc.stdin.flush()
+                        write_line([i,job,c,keys,action,arg,bool(backup)])
+                        if not backup:proc.stdin.close()
                         while True:
+                            if backup and (Path(tmp)/'.request-backup').exists():
+                                from shared_ai import reserve_retry
+                                secret,cap,cents=backup
+                                backup=None
+                                try:
+                                    reserve_retry(owner.db.transaction(),owner.db.collection('folioLimits').document('backup'),cents,cap)
+                                except Exception:
+                                    secret=None  # Fail closed if the allowance cannot be verified.
+                                write_line(secret)
+                                proc.stdin.close()
                             try:proc.wait(timeout=5)
                             except subprocess.TimeoutExpired:pass
                             raw,busy=con.execute('select data,job from projects where id=?',(i,)).fetchone()
@@ -297,6 +316,9 @@ def run_job(owner,p,job,c,keys,action,arg):
                         if proc.poll() is None:proc.terminate()
             finally:con.close()
     except Exception as exc:
+        if not isinstance(exc,Stop):
+            import folio_monitor
+            folio_monitor.report(exc)
         last,active,_=owner.read(i)
         if active==job:
             last.update(status=str(exc) if isinstance(exc,Stop) else 'Worker stopped. Check cloud configuration and quota.',outcome='error')
