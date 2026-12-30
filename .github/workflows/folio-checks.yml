@@ -1,0 +1,81 @@
+name: Folio checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: folio-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Folio smoke tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    defaults:
+      run:
+        working-directory: Folio-Web
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Check Python syntax and required website files
+        run: |
+          python -m compileall -q *.py storm/knowledge_storm
+          python - <<'PY'
+          from pathlib import Path
+          files = """
+          app.py accounts.py answers.py desk.py exports.py folio.css folio_monitor.py
+          ingest.py panel.py paper_check.py registry.py routing.py search.py seminar.py
+          setup_ui.py shared_ai.py study.py web_ui.py worker.py requirements.txt
+          constraints.txt folio_map/index.html storm/knowledge_storm/__init__.py
+          """.split()
+          missing = [f for f in files if not Path(f).is_file() or not Path(f).stat().st_size]
+          assert not missing, f"Missing or empty files in Folio-Web: {missing}"
+          PY
+      - name: Install only the libraries used by these tests
+        run: python -m pip install "beautifulsoup4>=4.12,<5" "requests>=2.32,<3"
+      - name: Test source relevance, citations, the expert limit and map feedback
+        run: |
+          python - <<'PY'
+          import panel, paper_check, search, seminar
+          from registry import Stop
+
+          topic = "illegal human egg trade"
+          assert not search.subject_score(topic, "Illegal wildlife trade", "Trade in reptile eggs")
+          assert search.subject_score(topic, "Oocyte donors", "Recruitment and compensation of oocyte donors.")
+          claim = paper_check.guard_numbers("Wetlands retain water [2].", {"2":{"text":"A film advertisement."}})
+          assert "[2]" not in claim, "Unrelated citation was kept"
+
+          names = list(seminar.QUESTIONS)
+          assert len(names) >= 120 and "Gender Studies Expert" in names
+          assert len(panel.parse_roles("\n".join(names[:5]), [])) == 5
+          try:
+              panel.parse_roles("\n".join(names[:6]), [])
+          except Stop:
+              pass
+          else:
+              raise AssertionError("Six experts were allowed")
+
+          source = dict(title="Wetlands", text="Wetlands retain water.", excluded=False)
+          project = dict(topic="Wetlands", sources={"1":source})
+          tree = [("# Water", []), ("## Retention", ["1"])]
+          path, excerpts, linked = seminar.branch(project, tree, 0)
+          assert linked and "1" in excerpts, "Missing evidence from child branch"
+          task = seminar.challenge(path, ("Economist", "Costs"), 0, excerpts)
+          seminar.evaluate(project, dict(task, answer="Who benefits?"), lambda prompt: ["Consider costs [1]."])
+          assert project["practice"][task["fingerprint"]][-1]["feedback"] == "Consider costs [1]."
+          source["excluded"] = True
+          assert not seminar.branch(project, tree, 0)[1], "Excluded evidence was shown"
+          print("Folio smoke tests passed")
+          PY
