@@ -152,7 +152,7 @@ def setup(help_page=False,summary=None,search_only=False):
             keys[name]='server-managed'
             st.info(('Shared GPT-5.4 nano' if name==LITE else 'Shared GPT-5.4 mini')+' · No personal API key needed. Prompts, excerpts and discussion text go to OpenAI. Avoid sensitive information.')
             if name!=LITE and st.secrets.get('folio_ai',{}).get('anthropic_api_key'):
-                c['claude_writing']=st.checkbox('Use Claude Sonnet 4.6 for writing and peer review',key='cfg_claude_writing')
+                c['claude_writing']=st.checkbox('Use Claude Sonnet 4.6 for writing and peer review',value=True,key='cfg_claude_writing')
                 if c['claude_writing']:
                     st.caption('Anthropic receives writing prompts, drafts and relevant sources. OpenAI handles interviews and can finish writing if Claude is unavailable. Test Chat checks Claude. Each writing job reserves up to $1 of the shared Claude budget.')
             limits=desk.allowance(name)
