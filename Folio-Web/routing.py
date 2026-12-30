@@ -1,11 +1,12 @@
 """Hosted model routing. Credentials are separate from project and config data."""
 import hashlib
+import folio_monitor as monitor
 import json
 import threading
 import time
 
 from registry import CHAT, Stop, scope
-from shared_ai import SONNET,write_with_claude
+from shared_ai import SiteFull,SONNET,write_with_claude
 from shared_ai import NAME, LITE, PROVIDERS, Exhausted, Unavailable, authorize, complete, lite_config
 
 
@@ -56,7 +57,8 @@ def prepare(owner,c,keys,action,arg,settings,email):
         if n in PROVIDERS:
             try:
                 clean=authorize(owner,cfg,clean,action,arg,settings,email)
-            except Exhausted:
+            except Exhausted as exc:
+                monitor.limit_event('site' if isinstance(exc,SiteFull) else 'daily')
                 if n==candidates[-1]:raise
                 continue
         else:
@@ -125,6 +127,7 @@ class Router:
         except ImportError:raise
         except Exception as exc:
             status=getattr(exc,'status_code',None)
+            monitor.count(j,'api_errors','personal_errors','rate_limits' if status==429 else None)
             if status in (429,500,502,503,504) or type(exc).__name__ in (
                     'RateLimitError','APIConnectionError','Timeout','APITimeoutError','ServiceUnavailableError'):
                 raise Unavailable(name+' temporarily unavailable.') from None
@@ -156,6 +159,7 @@ class Router:
                     with j.lock:
                         if use_claude and not self.test:
                             if self.claude:
+                                monitor.count(j,'fallbacks')
                                 self.claude=False
                                 j.event('Claude unavailable · continuing with GPT-5.4 mini')
                             continue
@@ -163,6 +167,7 @@ class Router:
                             if index+1>=len(self.names):
                                 j.failure=str(exc)
                                 raise
+                            monitor.count(j,'fallbacks')
                             self.index+=1
                             j.event('Switched from '+name+' to '+self.names[self.index]+' · provider unavailable')
                     continue

@@ -2,6 +2,7 @@
 from datetime import datetime,timedelta,timezone
 import json
 import requests
+import folio_monitor as monitor
 from google.cloud import firestore
 from registry import Stop
 
@@ -121,6 +122,7 @@ def authorize(owner,c,keys,action,arg,settings,email=''):
             reserve(owner.db.transaction(),account,sites.document('backup'),job,backup_cap,limits)
     except Stop:raise
     except Exception:
+        monitor.limit_event('verification')
         raise Stop('Cannot verify Folio AI allowance. No model request was sent.') from None
     clean[name]=secret
     return clean
@@ -147,7 +149,11 @@ def send(j,name,payload):
             response=session.post('https://api.openai.com/v1/chat/completions',
                 headers={'Authorization':'Bearer '+key},timeout=(10,100),
                 allow_redirects=False,json=payload)
-        if attempt or not credit_error(response):return response
+        exhausted=credit_error(response)
+        if response.status_code!=200:
+            monitor.count(j,'api_errors','openai_errors','credit_errors' if exhausted else
+                          'rate_limits' if response.status_code==429 else None)
+        if attempt or not exhausted:return response
         with j.lock:
             if j.keys[name]==key:
                 if not getattr(j,'backup_available',False):return response
@@ -155,6 +161,7 @@ def send(j,name,payload):
                 replacement=request_backup()
                 if not replacement:return response
                 j.keys[name]=replacement
+                monitor.count(j,'fallbacks')
                 j.event('Switched to the second shared Folio budget')
 
 def complete(j,messages,limit,test):
@@ -194,6 +201,7 @@ def complete(j,messages,limit,test):
         return [reply]
     except Unavailable:raise
     except (requests.Timeout,requests.ConnectionError):
+        monitor.count(j,'api_errors','openai_errors')
         raise Unavailable(name+' connection failed.') from None
     except Stop as exc:
         j.failure=str(exc)
@@ -234,9 +242,11 @@ def write_with_claude(j,messages,limit,test):
         if not hasattr(j,'claude_key'):
             j.claude_key=request_claude()
         if not j.claude_key:
+            monitor.count(j,'budget_blocks')
             raise Unavailable('Shared Claude budget unavailable.')
         total=getattr(j,'claude_charge',0)+charge
         if total>(1 if test else CLAUDE_CENTS)*1_000_000:
+            monitor.count(j,'budget_blocks')
             raise Unavailable('Claude job allowance reached.')
         j.reserve(CLAUDE_LABEL,size+limit,free=True)
         j.claude_charge=total
@@ -247,6 +257,10 @@ def write_with_claude(j,messages,limit,test):
             response=session.post('https://api.anthropic.com/v1/messages',
                 headers={'x-api-key':j.claude_key,'anthropic-version':'2023-06-01'},
                 timeout=(10,100),allow_redirects=False,json=payload)
+        if response.status_code!=200:
+            depleted=response.status_code==402 or (response.status_code==400 and 'credit balance is too low' in response.text.lower())
+            monitor.count(j,'api_errors','claude_errors','credit_errors' if depleted else
+                          'rate_limits' if response.status_code==429 else None)
         if response.status_code in (402,429,500,502,503,504,529):
             raise Unavailable('Shared Claude temporarily unavailable.')
         if response.status_code in (401,403):
@@ -266,6 +280,7 @@ def write_with_claude(j,messages,limit,test):
         return [answer]
     except (Unavailable,Stop):raise
     except (requests.Timeout,requests.ConnectionError):
+        monitor.count(j,'api_errors','claude_errors')
         raise Unavailable('Claude connection failed.') from None
     except Exception:
         raise Stop('Could not read the Claude response.') from None

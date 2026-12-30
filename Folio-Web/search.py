@@ -202,10 +202,12 @@ def subject_score(topic,title,text,section=''):
     terms=content_terms(case[1] if case else topic)
     if not terms:return 1
     hits=terms & (title_words | content_terms(text))
+    if len(terms)>=3 and len(hits)<2 and (len(title.split())<=2 or not hits & content_terms(text)):return 0
     if not hits or ((case or len(terms)>=3) and len(hits)<min(2,len(terms)) and not hits & title_words):return 0
     return len(hits)+2*len(terms & title_words)
 
 def on_topic(topic,a):
+    if a.get("identified") and not a.get("excluded"):return True
     return bool(subject_score(topic,a.get('title') or '',a.get('text') or ' '.join(a.get('snippets') or [])))
 
 def focused_query(topic,query):
@@ -401,6 +403,8 @@ def duck_challenge(body):
     lower=body.lower()
     return any(marker in lower for marker in ('anomaly.js','challenge-form','bots use duckduckgo','select all squares','captcha-delivery','anomaly-modal'))
 
+import folio_monitor as monitor
+
 class Search:
     def __init__(self,job):
         self.j=job
@@ -504,7 +508,7 @@ class Search:
             c=j.c
             db=j.p['sources']
             found={}
-            active={i for i,a in db.items() if not a['excluded'] and on_topic(j.p['topic'],a)}
+            active={i for i,a in db.items() if (not j.p.get('paper_focus') or j.p['paper_focus']==i) and not a['excluded'] and on_topic(j.p['topic'],a)}
             raw=[query_or_queries] if isinstance(query_or_queries,str) else query_or_queries
             raw=list(raw)
             terms=content_terms(' '.join(str(x) for x in raw)) | content_terms(j.p['topic'])
@@ -533,6 +537,7 @@ class Search:
                         ranked.sort(key=lambda pair:(bool(pair[0] and pair[1]['text']),
                             len(focus & content_terms(pair[1]['title']+' '+pair[1]['text'])),pair[0]),reverse=True)
                         rejected=sum(not score for score,r in ranked)
+                        if rejected:monitor.count(j,'off_topic',amount=rejected)
                         if rejected:j.event(f'{s} · skipped {rejected} results without a topic match')
                         checked_article=False
                         for score,r in ranked:
@@ -554,7 +559,10 @@ class Search:
                                 continue
                             i=merge(db,r,s)
                             a=db[i]
-                            if a['excluded'] or not a['text'] or not on_topic(topic,a) or a['url'] in (exclude_urls or []):continue
+                            if a['excluded'] or not a['text'] or a['url'] in (exclude_urls or []):continue
+                            if not on_topic(topic,a):
+                                monitor.count(j,'off_topic')
+                                continue
                             text=a['text']
                             if required and len(evidence_hits(r['text'],required))>len(evidence_hits(text,required)):
                                 text=r['text']
@@ -568,14 +576,20 @@ class Search:
                         if len(found)>before and not c['multi']:break
                     except Stop: raise
                     except DuckChallenge as exc:
+                        monitor.count(j,'search_errors')
                         self.invalid.add(s)
                         j.event(f'DuckDuckGo · HTTP {exc.args[0]} human verification requested. Skipping it for this job and trying the next source.')
-                    except PermissionError:j.event(s+' · blocked or invalid key, skipping')
+                    except PermissionError:
+                        monitor.count(j,'search_errors')
+                        j.event(s+' · blocked or invalid key, skipping')
                     except requests.HTTPError as e:
+                        monitor.count(j,'search_errors')
                         code=e.response.status_code
                         if code==429 or (s=='DuckDuckGo' and code==202):self.invalid.add(s)
                         j.event(f'{s} · HTTP {code}, switching if possible')
-                    except Exception as e:j.event(s+' · unavailable or unexpected response ('+type(e).__name__+'), trying next')
+                    except Exception as e:
+                        monitor.count(j,'search_errors')
+                        j.event(s+' · unavailable or unexpected response ('+type(e).__name__+'), trying next')
             return list(found.values())
 
     def get_usage_and_reset(self):return {}

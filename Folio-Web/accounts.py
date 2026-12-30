@@ -249,6 +249,10 @@ def launch(p,c,keys,action,arg=''):
         settings=st.secrets.get('folio_ai',{}) if primary in PROVIDERS else {}
         # Article follow-ups retrieve sources only. Co-STORM asks the model.
         route_action='Search' if action=='Ask' and not p['co'] else action
+        if action in ('Ask','Panel') or (action=='Start' and p['co'] and not p.get('open_panel')):
+            from paper_check import identifiers
+            question=p['topic'] if action=='Start' else arg.get('question','') if action=='Panel' else arg
+            if p.get('paper_focus') or identifiers(question):route_action='Search'
         c,keys,arg=prepare(owner,c,keys,route_action,arg,settings,verified_email())
         backup=claude=None
         from shared_ai import NAME,claude_settings
@@ -305,6 +309,8 @@ def run_job(owner,p,job,c,keys,action,arg,backup=None,claude=None):
                                 try:
                                     reserve_retry(owner.db.transaction(),owner.db.collection('folioLimits').document(source),cents,cap)
                                 except Exception:
+                                    import folio_monitor
+                                    folio_monitor.limit_event(source)
                                     secret=None
                                 write_line(secret)
                                 if not pending:proc.stdin.close()

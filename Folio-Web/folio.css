@@ -231,3 +231,11 @@ h1,h2{font-family:Georgia,serif!important;font-weight:500!important;letter-spaci
 .survey-line b{text-align:right;font-variant-numeric:tabular-nums}
 .recall-chart .storm-bar,.rating-track .storm-bar{background:var(--storm-bar)}
 @media(max-width:600px){.survey-line{grid-template-columns:1fr auto;gap:6px}.survey-line div{grid-row:2;grid-column:1/-1}}
+
+/* Keep tab and example text on the surface that defines its contrast. */
+.stApp .stMain [data-baseweb=tab] p,
+.stApp .stMain [data-baseweb=tab] span,
+.stApp .stMain .st-key-examples button[kind] p {color:var(--ink)!important}
+.stApp .stMain .st-key-examples button[kind],
+.stApp .stMain [data-baseweb=tab-list] {background-color:var(--paper)!important;color:var(--ink)!important}
+.stApp .stMain [data-baseweb=tab][aria-selected=true] {background-color:var(--tint)!important}

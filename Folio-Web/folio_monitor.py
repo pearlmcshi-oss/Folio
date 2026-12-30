@@ -78,10 +78,6 @@ def observe(name, expected):
             with suppress(Exception):
                 span.set_status("internal_error")
         raise
-    else:
-        if _sdk and name == "Folio research":
-            with suppress(Exception):
-                _sdk.logger.info("Folio research completed")
     finally:
         if span:
             with suppress(Exception):
@@ -92,3 +88,54 @@ def flush():
     if _sdk:
         with suppress(Exception):
             _sdk.flush(timeout=3)
+
+# Never forward a topic, source, user identifier, exception message or draft.
+_ACTIONS = {'Start','Draft','Improve','Section','Polish','Map report','Search',
+            'Retry interviews','Peer','Refine','Panel','Auto','Ask','Next','Chat','Embeddings'}
+_COUNTERS = ('off_topic','search_errors','api_errors','credit_errors','rate_limits',
+             'openai_errors','claude_errors','personal_errors','fallbacks','budget_blocks')
+
+
+def count(job, *signals, amount=1):
+    # The worker is shared by the interview threads of one job.
+    if _sdk is None:
+        return
+    with suppress(Exception), job.lock:
+        if not hasattr(job,'signals'):
+            job.signals = dict.fromkeys(_COUNTERS,0)
+        for signal in signals:
+            if signal in _COUNTERS:
+                job.signals[signal] += amount
+
+
+def limit_event(kind):
+    if _sdk and kind in ('daily','site','backup','claude','verification'):
+        with suppress(Exception):
+            _sdk.logger.warning('Folio allowance blocked', attributes={'folio_limit':kind})
+
+
+def summary(job, action, outcome, status, started, versions_before):
+    if _sdk is None:
+        return
+    with suppress(Exception):
+        from desk import interview_turns, unanswered, missing_sections
+        import time
+        p = job.p
+        data = {key: getattr(job,'signals',{}).get(key,0) for key in _COUNTERS}
+        data.update(folio_action=action if action in _ACTIONS else 'Other',
+                    folio_outcome=outcome if outcome in ('done','paused','error') else 'other',
+                    duration_ms=round((time.monotonic()-started)*1000),
+                    job_limit=int(status.startswith('Job limit reached before ')))
+        # Snapshot after the job. Retries can revisit the same questions.
+        turns = interview_turns(p)
+        data.update(interview_questions=len(turns), unanswered=sum(map(unanswered,turns)))
+        if len(p['versions']) > versions_before and action in ('Start','Draft','Polish','Improve','Map report','Section'):
+            text = p['versions'][-1]['text']
+            gaps = missing_sections(p.get('outline',''),text) if action!='Map report' else []
+            data.update(missing_sections=len(gaps),
+                        incomplete_draft=int(bool(gaps) or not text.strip() or
+                            status.startswith('Partial draft') or 'Source excerpt only ·' in text))
+        warn = outcome=='error' or any(data.get(k) for k in
+            ('unanswered','incomplete_draft','search_errors','api_errors','budget_blocks'))
+        log = _sdk.logger.warning if warn else _sdk.logger.info
+        log('Folio research summary', attributes=data)
