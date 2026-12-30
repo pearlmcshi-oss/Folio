@@ -120,7 +120,11 @@ class Encoder:
         seq=[text] if single else list(text)
         if not seq:return np.array([])
         name=j.c['embed']
-        j.reserve(name+' embeddings',sum(len(s.encode())+10 for s in seq),name!='OpenAI')
+        # In-process hashing uses no API calls or model tokens. Keep pause checks.
+        if name=='Local lexical':
+            j.guard()
+        else:
+            j.reserve(name+' embeddings',sum(len(s.encode())+10 for s in seq),name!='OpenAI')
         try:
             if name=='Local lexical':
                 from sklearn.feature_extraction.text import HashingVectorizer
