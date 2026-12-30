@@ -5,7 +5,7 @@ import re
 from types import SimpleNamespace
 
 from desk import declined
-from search import evidence_hits, content_terms, focused_query, keywords, location_focus, on_topic, passage, question_terms
+from search import egg_market,egg_queries,evidence_hits, content_terms, focused_query, keywords, location_focus, on_topic, passage, question_terms
 
 
 GUIDANCE=(
@@ -15,7 +15,8 @@ GUIDANCE=(
     "publisher, guess numbers, or treat one example as a general trend. Distinguish a person's own remarks from a reporter's interpretation. "
     "For interviews, attribute remarks to the speaker and outlet when identified. Do not treat a role "
     "or a promotional description as a personal statement. Avoid recapping what each passage lacks. "
-    "Never output placeholder codes."
+    "Separate documented events from allegations and general concerns. Payment or recruitment alone "
+    "does not establish coercion, trafficking or illegality. Never output placeholder codes."
 )
 
 _RANK=re.compile(r'\b(?:top\s*\d*|most (?:often |frequently )?(?:cited|common|important|significant)|best[- ]known)\b',re.I)
@@ -23,6 +24,9 @@ _RANK=re.compile(r'\b(?:top\s*\d*|most (?:often |frequently )?(?:cited|common|im
 
 def queries_for(topic,question,subject,previous=()):
     """Use subject terms first, then a complementary search for compound questions."""
+    if egg_market(topic):
+        used={q.casefold() for q in previous if isinstance(q,str)}
+        return sorted(egg_queries(question),key=lambda q:q.casefold() in used)[:2]
     location=location_focus(topic)
     anchor=location or subject
     focus=question_terms(topic,question)
@@ -157,6 +161,7 @@ class Interviews:
                 if not on_topic(topic,row):continue
                 text=passage(' '.join(row['snippets']),focus)
                 candidate=dict(row,snippets=[text])
+                if not on_topic(topic,candidate):continue
                 if text.strip() and (row['url'] not in pool or rank(candidate)>rank(pool[row['url']])):
                     pool[row['url']]=candidate
             matches=sum(bool(rank(r)[0]) for r in pool.values())

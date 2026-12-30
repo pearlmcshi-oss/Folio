@@ -217,6 +217,8 @@ def run_panel(j,k,runner,rm,model,checkpoint,evidence,arg):
             return len(evidence_hits(text,asked)),len(angle & content_terms(a['title']+' '+text))
         rows=[dict(r,text=passage(r.get('full_excerpt') or r['text'],asked,850))
               for r in sorted(pool,key=rank,reverse=True)[:j.c['k']]]
+        rows=[r for r in rows if on_topic(p['topic'],r)]
+        if not rows:return role,'',[]
         if local and rows:rows=rows[:1]
         refs='\n'.join(f"[{i}] {a['title']} — {a['text'][:850]}" for i,a in enumerate(rows,1))
         task=('Give your strongest explanation and an example.' if index==0 else
