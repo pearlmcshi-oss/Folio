@@ -26,3 +26,5 @@ scikit-learn==1.8.0
 langchain==0.2.17
 openai==1.109.1
 httpx==0.28.1
+
+sentry-sdk==3.1.0

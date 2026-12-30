@@ -30,30 +30,70 @@ def client():
     creds=Credentials.from_service_account_info(dict(st.secrets['firestore_service']))
     return firestore.Client(project=creds.project_id,credentials=creds)
 
+def track_page(page,studio=''):
+    """Only constant route names may enter the analytics script."""
+    routes={'Sign in':'sign-in','Home':'home','Discover':'discover','My Library':'library',
+            'Source Library':'sources','Settings & Help':'settings','Support':'support',
+            'Conversation':'workspace/conversation','Mind Map':'workspace/map',
+            'Outline':'workspace/outline','Article':'workspace/article','Sources':'workspace/sources'}
+    routes['New Session']={'storm':'new-article','costorm':'roundtable','articles':'my-articles'}.get(studio,'research-desk')
+    if page not in routes:return
+    st.html("""<script>
+    (() => {
+      const route = "FOLIO_ROUTE";
+      if (window.folioLastRoute === route) return;
+      const first = !window.folioLastRoute;
+      const locationFor = name => window.location.origin + '/' + name;
+      const details = {
+        page_title: 'Folio · ' + route.replace(/[-/]/g,' '),
+        page_location: locationFor(route),
+        page_referrer: first ? '' : locationFor(window.folioLastRoute)
+      };
+      window.folioLastRoute = route;
+      const layer = window.dataLayer = window.dataLayer || [];
+      window.gtag = window.gtag || function(){layer.push(arguments)};
+      window.gtag('set', details);
+      if (first) {
+        layer.push({'gtm.start':Date.now(),event:'gtm.js'});
+        const script = document.createElement('script');
+        script.async = true;
+        script.referrerPolicy = 'no-referrer';
+        script.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-5PRKTSR4';
+        document.head.appendChild(script);
+      }
+      layer.push({event:'folio_page_view',folio_page:route,...details});
+    })();
+    </script>""".replace('FOLIO_ROUTE',routes[page]),unsafe_allow_javascript=True)
+
 def authenticate():
     if not st.user.get('is_logged_in',False):
         import study
+        track_page('Sign in')
         study.intro(st,False)
-        st.caption('On a personal device, keep cookies enabled to stay signed in. Sign out on shared devices.')
+
         if 'Gemini' in CHAT:
             st.info('Gemini workspace · Approved adults only · Professional or business use')
-        st.subheader('Your personal research library')
-        st.write('Start a cited article or invite a panel of AI specialists to discuss a question.')
-        st.caption('Sign in with a Google account. Other visitors have separate libraries. The site operator can access stored projects.')
+        st.write('Sign in with Google to save your articles, discussions and sources in your own library.')
         try:
             auth=st.secrets['auth']
             configured=(len(auth.get('cookie_secret',''))>=32 and not auth['cookie_secret'].startswith('REPLACE_')
                         and auth.get('server_metadata_url')=='https://accounts.google.com/.well-known/openid-configuration'
                         and 'firestore_service' in st.secrets)
         except (FileNotFoundError,KeyError):configured=False
-        if not configured:
+        if configured:
+            if st.button('Continue with Google',type='primary'):st.login()
+        else:
             st.warning('The site owner needs to configure Google sign-in.')
-            st.stop()
+        st.caption('Keep cookies enabled to stay signed in on your device. Sign out on shared devices.')
         with st.expander('Privacy and free usage'):
+            st.caption('When enabled, Sentry receives error types, code locations, operation names and timings. Folio excludes prompts, papers and API keys from these reports.')
             st.write('Google provides your name, email and account identifier. Folio uses your account identifier to separate projects, discussions and templates in Firestore. The site owner administers that database. Do not enter confidential content.')
             st.write('Search queries go to the selected services. AI writing sends your prompts and evidence to your chosen provider. You can search without a model key. AI keys pass through the server for this session. Never enter a key you cannot trust the operator with.')
             st.write('Use My Library to delete projects. Free hosting and database limits are shared. Keep the tab open during research and download important work.')
-        if st.button('Continue with Google',type='primary'):st.login()
+        st.divider()
+        st.caption('Folio uses Google Tag Manager for page analytics. The page event uses screen names and excludes research text and account details.')
+        study.findings(st)
+        if configured and st.button('Sign in to start researching',type='primary'):st.login()
         st.stop()
     try:store()
     except Stop as e:
@@ -201,7 +241,7 @@ def launch(p,c,keys,action,arg=''):
     job=uid()
     p=dict(p,status='Starting',outcome='running',action=action,local_cpu=False)
     def task():
-        try:run_job(owner,p,job,c,keys,action,arg)
+        try:run_job(owner,p,job,c,keys,action,arg,backup,claude)
         finally:pool.release()
     try:
         from routing import prepare,PROVIDERS
@@ -209,7 +249,21 @@ def launch(p,c,keys,action,arg=''):
         settings=st.secrets.get('folio_ai',{}) if primary in PROVIDERS else {}
         # Article follow-ups retrieve sources only. Co-STORM asks the model.
         route_action='Search' if action=='Ask' and not p['co'] else action
+        if action in ('Ask','Panel') or (action=='Start' and p['co'] and not p.get('open_panel')):
+            from paper_check import identifiers
+            question=p['topic'] if action=='Start' else arg.get('question','') if action=='Panel' else arg
+            if p.get('paper_focus') or identifiers(question):route_action='Search'
         c,keys,arg=prepare(owner,c,keys,route_action,arg,settings,verified_email())
+        backup=claude=None
+        from shared_ai import NAME,claude_settings
+        if c['chat']==NAME and c.get('claude_writing') and route_action not in ('Search','Embeddings'):
+            claude=claude_settings(settings,action)
+        else:
+            c.pop('claude_writing',None)
+        if c['chat'] in PROVIDERS and keys.get(c['chat'])==settings.get('openai_api_key','').strip():
+            from shared_ai import backup_settings,plan
+            pool2=backup_settings(settings)
+            if pool2:backup=(*pool2,plan(route_action,arg,c['chat'])[2])
         if c['chat']!=primary:
             p['events']=p['events']+[f"Allowance reached · switched from {primary} to {c['chat']}"]
             st.toast('Switched to '+c['chat']+' for this job')
@@ -223,7 +277,7 @@ def launch(p,c,keys,action,arg=''):
 def slots():
     return threading.BoundedSemaphore(1)
 
-def run_job(owner,p,job,c,keys,action,arg):
+def run_job(owner,p,job,c,keys,action,arg,backup=None,claude=None):
     """Each subprocess sees a scratch database containing only this project."""
     i=p['id']
     try:
@@ -234,16 +288,32 @@ def run_job(owner,p,job,c,keys,action,arg):
                 with con:
                     con.execute('create table projects(id primary key,data,stamp,job,cancel,heartbeat)')
                     con.execute('insert into projects values(?,?,?,?,0,?)',(i,json.dumps(p),now(),job,time.time()))
-                env={k:os.environ[k] for k in ('PATH','SYSTEMROOT','TEMP','TMP','LANG','LD_LIBRARY_PATH') if k in os.environ}
+                env={k:os.environ[k] for k in ('PATH','SYSTEMROOT','TEMP','TMP','LANG','LD_LIBRARY_PATH','SENTRY_DSN','SENTRY_ENVIRONMENT','SENTRY_RELEASE') if k in os.environ}
                 env.update(OPENBLAS_NUM_THREADS='1',OMP_NUM_THREADS='1',HOME=tmp,USERPROFILE=tmp,FOLIO_HOME=tmp,PYTHONUTF8='1',LITELLM_LOCAL_MODEL_COST_MAP='True',
                            HF_HUB_OFFLINE='1',DSP_CACHEBOOL='false',PYTHONHASHSEED='123')
                 start=time.monotonic()
                 with subprocess.Popen([sys.executable,str(Path(__file__).with_name('worker.py').resolve())],
                         cwd=tmp,env=env,stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) as proc:
                     try:
-                        proc.stdin.write(json.dumps([i,job,c,keys,action,arg]).encode())
-                        proc.stdin.close()
+                        def write_line(value):
+                            proc.stdin.write((json.dumps(value)+'\n').encode())
+                            proc.stdin.flush()
+                        write_line([i,job,c,keys,action,arg,bool(backup)])
+                        pending={n:v for n,v in [('backup',backup),('claude',claude)] if v}
+                        if not pending:proc.stdin.close()
                         while True:
+                            for source in list(pending):
+                                if not (Path(tmp)/('.request-'+source)).exists():continue
+                                from shared_ai import reserve_retry
+                                secret,cap,cents=pending.pop(source)
+                                try:
+                                    reserve_retry(owner.db.transaction(),owner.db.collection('folioLimits').document(source),cents,cap)
+                                except Exception:
+                                    import folio_monitor
+                                    folio_monitor.limit_event(source)
+                                    secret=None
+                                write_line(secret)
+                                if not pending:proc.stdin.close()
                             try:proc.wait(timeout=5)
                             except subprocess.TimeoutExpired:pass
                             raw,busy=con.execute('select data,job from projects where id=?',(i,)).fetchone()
@@ -258,6 +328,9 @@ def run_job(owner,p,job,c,keys,action,arg):
                         if proc.poll() is None:proc.terminate()
             finally:con.close()
     except Exception as exc:
+        if not isinstance(exc,Stop):
+            import folio_monitor
+            folio_monitor.report(exc)
         last,active,_=owner.read(i)
         if active==job:
             last.update(status=str(exc) if isinstance(exc,Stop) else 'Worker stopped. Check cloud configuration and quota.',outcome='error')

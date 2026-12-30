@@ -24,9 +24,9 @@ CHAT = {
  'Compatible': ('openai/model-id',''),
  'Manual LiteLLM': ('','')
 }
-ACADEMIC=['PubMed','Europe PMC','Semantic Scholar','Crossref','OpenAlex']
+ACADEMIC=['JSTOR','Google Scholar','PubMed','Europe PMC','Semantic Scholar','Crossref','OpenAlex']
 WEB=['Z-Library','DuckDuckGo','Wikipedia','You.com','Tavily','Brave','Serper','SerpAPI','Exa','SearXNG','Custom']
-FREE=['Z-Library','DuckDuckGo','Wikipedia','PubMed','Europe PMC','Crossref','OpenAlex public']
+FREE=['JSTOR','Z-Library','DuckDuckGo','Wikipedia','PubMed','Europe PMC','Crossref','OpenAlex public']
 PRESETS={
  'Local · Ollama':('Ollama',['DuckDuckGo'],'General Web'),
  'Local · LM Studio':('LM Studio',['DuckDuckGo'],'General Web'),
@@ -40,9 +40,9 @@ LOCAL_SERVERS=[]
 LOCAL=[]
 CHAT={n:CHAT[n] for n in ('Groq','OpenAI','Claude','Mistral','DeepSeek','OpenRouter')}
 CHAT['DeepSeek']=('openai/deepseek-flash','https://api.deepseek.com')
-CHAT['Folio AI']=('openai/gpt-5.4-nano','https://api.openai.com/v1')
-CHAT['Folio Lite']=CHAT['Folio AI']
-WEB=['DuckDuckGo','Wikipedia','You.com','Tavily','Brave']
+CHAT['Folio AI']=('openai/gpt-5.4-mini','https://api.openai.com/v1')
+CHAT['Folio Lite']=('openai/gpt-5.4-nano','https://api.openai.com/v1')
+WEB=['DuckDuckGo','Wikipedia','You.com','Tavily','Brave','Z-Library']
 PRESETS={'Groq · free plan (18+)':('Groq',['DuckDuckGo'],'General Web'),
          'Academic':('Groq',['PubMed','Europe PMC'],'Academic'),
          'OpenAI':('OpenAI',['DuckDuckGo'],'General Web')}

@@ -120,12 +120,91 @@ _FILLER=content_terms('specific significant major important different various cu
                       ' requested supplied material alone excerpts according based listed respective or'
                       ' authoring relevant relating including any has been do also used across within involved')
 
+# Keep requests about format, tone and sourcing out of the subject filter.
+_REQUEST=content_terms("well sourced mainstream discussed discussing regarding accurately summarize summarise "
+    "without making value judgments judgements framing neutral reliable reputable concrete directly specific "
+    "statement statements interview interviews reporting sources source coverage say said saying tell told")
+def evidence_hits(text,focus):
+    hits=content_terms(text)&focus
+    # An isolated 'body', 'image' or 'sex' in a plot synopsis is ambiguous.
+    for pair in ({'body','image'},{'sex','symbol'}):
+        if pair<=focus and not pair<=hits:hits-=pair
+    return hits
+
+# Keep the object of a trade distinct from the activity. Generic activity
+# words alone would let "illegal wildlife trade" match almost any market.
+_MARKET=re.compile(r'\b(?:trade|trading|traffick\w*|smuggl\w*|black market|illegal sale)\b',re.I)
+_MARKET_NOISE=content_terms('illegal illicit legal unlawful global international cross border organised organized criminal underground black market trade trading trafficking trafficked smuggling sales sale buying selling worldwide')
+_EGG=re.compile(r'\b(?:eggs?|oocytes?|ova)\b',re.I)
+_HUMAN=re.compile(r'\b(?:humans?|women|woman|female patients?|girls?|ivf|fertility clinics?|assisted reproduction|in vitro fertilisation|in vitro fertilization)\b',re.I)
+_DONATION=re.compile(r'\b(?:eggs?|oocytes?)[ -](?:donors?|donation|selling|retrieval|harvesting|freezing|sharing|provision)\b|\b(?:donor|donated|selling|sell|sold|donate|donating|harvested) (?:their |her )?(?:eggs?|oocytes?)\b',re.I)
+_DEAL=re.compile(r'\b(?:traffick\w*|trade|market\w*|commercial\w*|compensat\w*|remunerat\w*|reimburse\w*|paid|pay\w*|coerc\w*|exploit\w*|recruit\w*|illegal\w*|unlawful|illicit|cash|purchase\w*|buy\w*|sell\w*|sold|sale\w*|brokers?|inducements?|incentives?|forced?|abuse|financial|ban\w*|regulat\w*|prohibit\w*)\b',re.I)
+_ANIMAL=re.compile(r'\b(?:wildlife|reptiles?|fish|amphibians?|birds?|oology|avian|spiders?|tarantulas?|bovine|porcine|murine|mice|mouse|poultry|chickens?|livestock|cattle|equine|zebrafish|sea turtles?)\b',re.I)
+
+def egg_market(topic):
+    return bool(_EGG.search(topic) and _DEAL.search(topic) and (not _ANIMAL.search(topic) or _HUMAN.search(topic)) and
+                (_HUMAN.search(topic) or _DONATION.search(topic) or
+                 (re.search(r'\boocytes?\b',topic,re.I) and not _ANIMAL.search(topic))))
+
+def market_object(topic):
+    if not _MARKET.search(topic) or not re.search(r'\b(?:illegal|illicit|smuggl\w*|traffick\w*|black market)\b',topic,re.I):return set()
+    return content_terms(topic)-_MARKET_NOISE-_GENERIC-_FILLER-_REQUEST
+
+def egg_score(title,text):
+    # Require reproductive and transaction context close to the same mention.
+    # A generic biology article can contain "human" and "egg" pages apart.
+    doc=title+'. '+text
+    best=0
+    for match in _EGG.finditer(doc):
+        window=doc[max(0,match.start()-240):match.end()+240]
+        if not _DEAL.search(window):continue
+        explicit=re.search(r'\bhuman (?:eggs?|oocytes?|ova)\b|\b(?:ivf|fertility clinics?)\b',window,re.I)
+        if _ANIMAL.search(title+' '+window) and not explicit:continue
+        if title.casefold().strip() in ('egg','eggs','oocyte','human reproduction','ovum'):continue
+        if not (_DONATION.search(window) or explicit or
+                (_HUMAN.search(window) and re.search(r'\boocytes?\b|egg[ -]trafficking|(?:their|her) eggs|harvest\w*.{0,30}eggs',window,re.I))):continue
+        best=max(best,4+3*bool(_EGG.search(title))+2*bool(_DEAL.search(title)))
+    return best
+
+_DONOR_SEARCH='("egg donation" OR "oocyte donation" OR "egg donors") AND (trafficking OR exploitation OR coercion OR recruitment OR compensation)'
+def egg_queries(question):
+    detail=[]
+    for pattern,word in [(r'recruit','recruitment'),(r'coerc|forc','coercion'),
+                         (r'pay|paid|compens','compensation'),(r'law|legal|ban','law'),
+                         (r'risk|health','risks')]:
+        if re.search(pattern,question,re.I):detail.append(word)
+    places=re.findall(r'\b[A-Z][a-z]{2,}\b',question)
+    where=next((x for x in places if x.lower() not in _GENERIC and
+                x.lower() not in ('what','which','can','how','where','why','when','are','the','human','egg','illegal','who','does','give','list','describe','find','oocyte','trade','trafficking')),'')
+    return [' '.join(filter(None,words)) for words in [
+        ('human egg trafficking',where,*detail[:1]),
+        ('oocyte donation',where,*(detail[:2] or ['compensation','exploitation'])),
+        ('egg donor recruitment',where,'payment'),
+        ('commercial egg donation',where,'regulation')]]
+
 def question_terms(topic,question):
+    if egg_market(topic):
+        details=set()
+        for group in ('coercion coercive forced force exploitation exploited trafficking abuse',
+                      'recruitment recruiting recruited recruit solicitation advertising brokers',
+                      'paid payment pay compensation compensated financial money remuneration incentives',
+                      'law laws illegal legal unlawful regulation prohibited ban criminal'):
+            words=content_terms(group)
+            if words & content_terms(question):details.update(words)
+        if details:return details
+        if re.search(r'\b(?:trade|trafficking|donors?|harvesting|oocytes?|eggs?)\b',question,re.I):
+            return content_terms('donors donation oocyte egg eggs recruitment trafficking exploitation')
+        if not content_terms(question)-content_terms(topic)-_FILLER-_REQUEST:
+            return content_terms('egg eggs oocyte oocytes donation donors trafficking compensation')
+
     question=re.sub(r'\btrade[- ]offs?\b','tradeoff',question,flags=re.I)
     focus=content_terms(question)-content_terms(topic)-_FILLER
-    if not focus:return content_terms(question)-_FILLER or content_terms(topic)
+    if not focus:
+        words=content_terms(question)-_FILLER
+        return words-_REQUEST or words or content_terms(topic)
+    focus=focus-_REQUEST or focus
     terms=focus
-    for group in ('cost expense price spending', 'cause reason driver', 'economic economy economics',
+    for group in ('confidence confident','posing pose posed poses','cost expense price spending', 'cause reason driver', 'economic economy economics',
                   'framework strategy strategies policy doctrine approach plan',
                   'author institution ministry agency department university',
                   'vulnerability vulnerabilities exposure risk threat resilience',
@@ -166,6 +245,11 @@ def subjects(topic):
 def subject_score(topic,title,text,section=''):
     """Require the subject in title or evidence, never in author or journal metadata."""
     case=re.match(r'(?i)^case study\s*[:–—-]\s*(.+)',section.strip('# '))
+    if egg_market(topic):return egg_score(title,text)
+    objects=market_object(topic)
+    if objects and len(objects)<=4 and not location_focus(topic) and not subjects(topic):
+        doc=content_terms(title+' '+text)
+        if not objects & doc or not (_MARKET.search(title+' '+text) or _DEAL.search(title+' '+text)):return 0
     location=location_focus(topic)
     if location and not case:
         doc=content_terms(title+' '+text)
@@ -175,6 +259,11 @@ def subject_score(topic,title,text,section=''):
         return 3+len(doc & relevant)
     names=subjects(case[1]) if case else subjects(topic)
     title_words=content_terms(title or "")
+    # Explicit phrases constrain all search engines, including lexical fallbacks.
+    phrases=re.findall(r'"([^"\n]{3,90})"',topic)
+    if len(phrases)==1 and len(content_terms(phrases[0]))>=2:
+        words=content_terms(phrases[0])
+        if not words<=content_terms(title+' '+text):return 0
     if names:
         def score(name):
             pattern=r'\b'+r'\W+'.join(map(re.escape,name.split()))+r'\b'
@@ -188,10 +277,21 @@ def subject_score(topic,title,text,section=''):
     terms=content_terms(case[1] if case else topic)
     if not terms:return 1
     hits=terms & (title_words | content_terms(text))
+    # Short noun phrases have no spare keywords. Keep both parts together
+    # in the heading or a local passage, e.g. "electric vehicles".
+    anchors=terms-_FILLER-_REQUEST
+    if len(anchors)==2 and len(terms)==2 and not case and not _MARKET.search(topic) and not re.search(r'\b(?:and|or|versus|vs)\b',topic,re.I):
+        if not anchors<=hits:return 0
+        if not anchors & title_words:
+            if not any(anchors<=content_terms(text[i:i+300]) for i in range(0,len(text),180)):return 0
+    # A single generic word in a long title is not a meaningful match.
+    if len(terms)>=3 and len(hits)==1 and hits<=(_MARKET_NOISE|_FILLER|_REQUEST):return 0
+    if len(terms)>=3 and len(hits)<2 and (len(title.split())<=2 or not hits & content_terms(text)):return 0
     if not hits or ((case or len(terms)>=3) and len(hits)<min(2,len(terms)) and not hits & title_words):return 0
     return len(hits)+2*len(terms & title_words)
 
 def on_topic(topic,a):
+    if a.get('identified') and not a.get('excluded'):return True
     return bool(subject_score(topic,a.get('title') or '',a.get('text') or ' '.join(a.get('snippets') or [])))
 
 def focused_query(topic,query):
@@ -206,6 +306,7 @@ def focused_query(topic,query):
     return ' '.join([subject]+extra[:6])
 
 def wiki_terms(topic,q):
+    if egg_market(topic):return ['egg','donation']
     words=keywords(q)
     if location_focus(topic) and 'singapore' in words:
         return ['singapore']+[w for w in words if w in ('trade','security','economy','maritime','shipping')][:1]
@@ -217,7 +318,56 @@ def wiki_terms(topic,q):
     if not common and len(words)<3:return []
     return (common or words[:2])[:4]
 
+def paper_url(a):
+    """Prefer stable identifiers, even for older bookmarks with a publisher root URL."""
+    pmc=str(a.get('pmcid') or '').upper()
+    if re.fullmatch(r'PMC\d+',pmc):return 'https://pmc.ncbi.nlm.nih.gov/articles/'+pmc+'/'
+    doi=re.sub(r'^https?://(dx\.)?doi\.org/','',str(a.get('doi') or '').strip(),flags=re.I)
+    if re.fullmatch(r'10\.\d{4,9}/\S+',doi) and safe('https://doi.org/'+doi):
+        from urllib.parse import quote
+        return 'https://doi.org/'+quote(doi,safe='/;:()')
+    pmid=str(a.get('pmid') or '')
+    if pmid.isdigit():return 'https://pubmed.ncbi.nlm.nih.gov/'+pmid+'/'
+    src,ident=str(a.get('source') or ''),str(a.get('id') or '')
+    if re.fullmatch('[A-Z]+',src) and re.fullmatch(r'[\w.-]+',ident):
+        return f'https://europepmc.org/article/{src}/{ident}'
+    url=a.get('url','')
+    if safe(url) and (urlsplit(url).path.strip('/') or urlsplit(url).query):return url
+    return ''
+
+def catalogue(s,q,c,key,call):
+    n=c['k']
+    rows=[]
+    start,end=c.get('years',(1500,date.today().year))
+    sort=c.get('sort')
+    if s=='JSTOR':
+        params=dict(query=q,rows=n,filter=f'from-pub-date:{start},until-pub-date:{end}')
+        if sort:params.update(sort='published' if sort=='Newest first' else 'is-referenced-by-count',order='desc')
+        data=call('https://api.crossref.org/prefixes/10.2307/works',params)
+        for a in data['message']['items']:
+            doi=a.get('DOI','')
+            if not re.fullmatch(r'10\.2307/[\w.-]+',doi):continue
+            when='-'.join(str(v).zfill(2) for v in (field(a,'published.date-parts') or [[]])[0])
+            row=record((a.get('title') or [''])[0],'https://www.jstor.org/stable/'+doi.split('/')[1],
+                a.get('abstract'),', '.join(x.get('family','') for x in a.get('author',[])),when,
+                (a.get('container-title') or [''])[0],doi,kind='Paper',access='Abstract')
+            rows.append(dict(row,citations=a.get('is-referenced-by-count')))
+    else:
+        if not key:raise Stop('Enter a SerpApi key or use the Google Scholar link.')
+        params=dict(engine='google_scholar',q=q,num=min(n,20),api_key=key,as_ylo=start,as_yhi=end)
+        data=call('https://serpapi.com/search.json',params)
+        if data.get('error'):raise Stop('Scholar search failed. Check your SerpApi key and quota.')
+        for a in data.get('organic_results',[]):
+            if not safe(a.get('link','')):continue
+            info=a.get('publication_info') or {}
+            year=re.search(r'\b(?:1[5-9]|20)\d{2}\b',info.get('summary',''))
+            row=record(a.get('title'),a['link'],a.get('snippet'),', '.join(x.get('name','') for x in info.get('authors',[])),
+                       year[0] if year else '',kind='Paper')
+            rows.append(dict(row,citations=field(a,'inline_links.cited_by.total')))
+    return rows
+
 def fetch(s,q,c,key,call):
+    if s in ('JSTOR','Google Scholar'):return catalogue(s,q,c,key,call)
     n=c['k']
     if s=='Z-Library':return catalog_books(q,c,call)
     if s=='DuckDuckGo':
@@ -236,6 +386,7 @@ def fetch(s,q,c,key,call):
         pages=sorted(data.get('query',{}).get('pages',[]),key=lambda a:a.get('index',999))
         return [record(a['title'],a['canonicalurl'],a.get('extract'),kind='Background',access='Intro extract') for a in pages]
     if s=='PubMed':
+        if c.get('donor_search') and q.startswith('human egg trafficking'):q=_DONOR_SEARCH
         root='https://eutils.ncbi.nlm.nih.gov/entrez/eutils/'
         opts=dict(db='pubmed',tool='FolioDesk',email=c['email'])
         if key: opts['api_key']=key
@@ -255,9 +406,13 @@ def fetch(s,q,c,key,call):
     if s=='Europe PMC':
         fallback=c['mode']=='General Web' and s not in c['sources']
         terms=keywords(q)
+        if c.get('donor_search') and q.startswith('human egg trafficking'):
+            q=_DONOR_SEARCH
+            fallback=False
+            n=min(n*4,60)
         query=' '.join(terms[:7]) if fallback and terms else q
         data=call('https://www.ebi.ac.uk/europepmc/webservices/rest/search',dict(query=query,format='json',resultType='core',pageSize=n*3 if fallback else n))
-        rows=[record(a.get('title'),f"https://europepmc.org/article/{a['source']}/{a['id']}",a.get('abstractText'),a.get('authorString'),
+        rows=[record(a.get('title'),paper_url(a),a.get('abstractText'),a.get('authorString'),
             a.get('firstPublicationDate'),a.get('journalTitle'),a.get('doi'),a.get('pmid'),', '.join(field(a,'pubTypeList.pubType') or ['Paper']),'Abstract') for a in data['resultList']['result']]
         for row,item in zip(rows,data['resultList']['result']):row['citations']=item.get('citedByCount')
         return relevant_abstracts(rows,q,n) if fallback else rows
@@ -338,12 +493,16 @@ def duck_challenge(body):
     lower=body.lower()
     return any(marker in lower for marker in ('anomaly.js','challenge-form','bots use duckduckgo','select all squares','captcha-delivery','anomaly-modal'))
 
+import folio_monitor as monitor
+
 class Search:
     def __init__(self,job):
         self.j=job
         self.lock=threading.RLock()
         self.invalid=set()
         self.wiki_cache={}
+        self.wiki_articles={}
+        self.at_capacity=False
 
     def wikipedia(self,q):
         j=self.j
@@ -367,6 +526,23 @@ class Search:
             return [a for a in ranked if score(a)[0] or set(terms)<=set(keywords(a['title']+' '+a['text']))]
         return ranked
 
+    def wiki_passage(self,row,required):
+        """Look past the introduction for an exact subject match, once per page per job."""
+        lang=self.j.c.get('wiki','en')
+        url=row['url']
+        if (not re.fullmatch('[a-z-]{2,12}',lang) or urlsplit(url).hostname!=lang+'.wikipedia.org'
+                or subject_score(self.j.p['topic'],row['title'],'')==0):return row
+        if url not in self.wiki_articles:
+            self.j.event('Wikipedia · checking the article beyond its introduction')
+            self.wiki_articles[url]=''
+            data=self.request('Wikipedia',f'https://{lang}.wikipedia.org/w/api.php',
+                dict(action='query',titles=row['title'],prop='extracts',explaintext=1,format='json',formatversion=2))
+            pages=data.get('query',{}).get('pages',[])
+            if pages:self.wiki_articles[url]=pages[0].get('extract','')
+        text=passage(self.wiki_articles[url],required,1400)
+        if not evidence_hits(text,required):return row
+        return dict(row,text=text,access='Article passage')
+
     def request(self,*a,**kw):
         network.retrieving=True
         try:return self._request(*a,**kw)
@@ -374,6 +550,10 @@ class Search:
 
     def _request(self,s,url,params=None,headers=None,post=False,xml=False,form=False,html=False):
         j=self.j
+        if s=='Z-Library':
+            from ingest import public_bytes
+            j.reserve(s,0,True)
+            return public_bytes(url,redirects=False)[0].decode('utf8','replace')
         if (not safe(url,True) or not url.startswith('https://')): raise ValueError()
         for attempt in range(2):
             j.reserve(s,0,s in FREE)
@@ -418,22 +598,36 @@ class Search:
             c=j.c
             db=j.p['sources']
             found={}
-            active={i for i,a in db.items() if not a['excluded'] and on_topic(j.p['topic'],a)}
+            active={i for i,a in db.items() if (not j.p.get('paper_focus') or j.p['paper_focus']==i) and not a['excluded'] and on_topic(j.p['topic'],a)}
             raw=[query_or_queries] if isinstance(query_or_queries,str) else query_or_queries
             raw=list(raw)
+            topic=j.p['topic']
+            donor=egg_market(topic) and not j.p.get('paper_focus')
+            if donor:
+                # Keep STORM's follow-up detail while repairing searches that lost the subject.
+                raw=[q if egg_market(q) and not _ANIMAL.search(q) else
+                     'human egg trafficking '+('' if _ANIMAL.search(q) else q) for q in raw]
+                c=dict(c,donor_search=True)
             terms=content_terms(' '.join(str(x) for x in raw)) | content_terms(j.p['topic'])
             for i,a in db.items():
                 if not a.get('attached') or i not in active or a['url'] in (exclude_urls or ()):continue
                 text=passage(a.get('full_excerpt') or a['text'],terms,1500)
-                if kwargs.get('required_terms') and not kwargs['required_terms'] & content_terms(text):continue
+                if kwargs.get('required_terms') and not evidence_hits(text,kwargs['required_terms']):continue
                 found[i]=dict(url=a['url'],title=a['title'],description=a['kind'],snippets=[text])
             if j.p.get('library_only'):return list(found.values())
+            providers=order(c)
+            if donor and 'Europe PMC' in providers and 'Wikipedia' in providers and providers.index('Europe PMC')>providers.index('Wikipedia'):
+                # Give the specialised index a chance before an encyclopedia
+                # introduction can end a single-provider search.
+                providers=[s for s in providers if s!='Europe PMC']
+                pos=providers.index('Wikipedia')
+                providers.insert(pos,'Europe PMC')
             for q in dict.fromkeys(clean_query(x) for x in raw):
                 if not q:continue
-                if c['mode']=='General Web' and j.p.get('action')!='Search':
+                if not donor and c['mode']=='General Web' and j.p.get('action')!='Search':
                     q=focused_query(j.p['topic'],q)
                 j.event('Search · '+q)
-                for s in order(c):
+                for s in providers:
                     if s in self.invalid:continue
                     before=len(found)
                     try:
@@ -445,37 +639,63 @@ class Search:
                         required=kwargs.get('required_terms')
                         focus=required or question_terms(topic,q)
                         ranked.sort(key=lambda pair:(bool(pair[0] and pair[1]['text']),
+                            bool(donor and re.search(r'\b(?:traffick\w*|illegal|coerc\w*|forced|illicit|unlawful)\b',pair[1]['text'],re.I)),
                             len(focus & content_terms(pair[1]['title']+' '+pair[1]['text'])),pair[0]),reverse=True)
                         rejected=sum(not score for score,r in ranked)
+                        if rejected:monitor.count(j,'off_topic',amount=rejected)
                         if rejected:j.event(f'{s} · skipped {rejected} results without a topic match')
+                        checked_article=False
                         for score,r in ranked:
                             if len(found)-before>=c['k']:break
                             if not score:continue
-                            if required and not required & content_terms(r['text']):continue
                             if not r['url'] or r['url'] in (exclude_urls or []):continue
                             host=urlsplit(r['url']).hostname
                             domains=c['domains'].lower().replace(',',' ').split()
                             if domains and not any(host==d or host.endswith('.'+d) for d in domains):continue
                             if (c['start'] or c['end']) and (not re.fullmatch(r'\d{4}(-\d\d(-\d\d)?)?',r['date']) or
                                 r['date']<c['start'] or (c['end'] and r['date']>c['end'])):continue
-                            if len(active)>=c['limit'] and not any(a['url']==r['url'] for a in db.values()):continue
+                            if required and not evidence_hits(r['text'],required):
+                                if s!='Wikipedia' or checked_article:continue
+                                checked_article=True
+                                r=self.wiki_passage(r,required)
+                                if not evidence_hits(r['text'],required):continue
+                            if len(active)>=c['limit'] and not any(a['url']==r['url'] for a in db.values()):
+                                self.at_capacity=True
+                                continue
+                            if donor and not egg_score(r['title'],r['text']):continue
                             i=merge(db,r,s)
                             a=db[i]
-                            if a['excluded'] or not a['text'] or not on_topic(topic,a) or a['url'] in (exclude_urls or []):continue
+                            if a['excluded'] or not a['text'] or a['url'] in (exclude_urls or []):continue
+                            if not on_topic(topic,a):
+                                monitor.count(j,'off_topic')
+                                continue
+                            text=a['text']
+                            if required and len(evidence_hits(r['text'],required))>len(evidence_hits(text,required)):
+                                text=r['text']
+                                if not a.get('attached') and text not in a['text']:
+                                    a['text']=(text+'\n'+a['text'])[:6000]
+                                    a['access']=r['access']
+                            if required and not evidence_hits(text,required):continue
                             active.add(i)
-                            found[i]=dict(url=a['url'],title=a['title'],description=a['kind'],snippets=[a['text']])
+                            found[i]=dict(url=a['url'],title=a['title'],description=a['kind'],snippets=[text])
                         j.event(f'{s} · {len(found)-before} new usable sources')
                         if len(found)>before and not c['multi']:break
                     except Stop: raise
                     except DuckChallenge as exc:
+                        monitor.count(j,'search_errors')
                         self.invalid.add(s)
                         j.event(f'DuckDuckGo · HTTP {exc.args[0]} human verification requested. Skipping it for this job and trying the next source.')
-                    except PermissionError:j.event(s+' · blocked or invalid key, skipping')
+                    except PermissionError:
+                        monitor.count(j,'search_errors')
+                        j.event(s+' · blocked or invalid key, skipping')
                     except requests.HTTPError as e:
+                        monitor.count(j,'search_errors')
                         code=e.response.status_code
                         if code==429 or (s=='DuckDuckGo' and code==202):self.invalid.add(s)
                         j.event(f'{s} · HTTP {code}, switching if possible')
-                    except Exception as e:j.event(s+' · unavailable or unexpected response ('+type(e).__name__+'), trying next')
+                    except Exception as e:
+                        monitor.count(j,'search_errors')
+                        j.event(s+' · unavailable or unexpected response ('+type(e).__name__+'), trying next')
             return list(found.values())
 
     def get_usage_and_reset(self):return {}

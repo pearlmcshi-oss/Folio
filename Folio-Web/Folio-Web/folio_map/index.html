@@ -21,14 +21,14 @@ footer{font-size:12px;border-top:1px solid var(--dot)}
 <main>
 <header><strong>Mind map</strong><button id="minus" aria-label="Zoom out">−</button><output></output><button id="plus" aria-label="Zoom in">+</button><button id="fit">Fit</button><button id="detail">Focus</button><button id="toggle">Overview</button></header>
 <svg aria-label="Research branches"><g id="world"></g></svg>
-<footer>Drag to pan · Select a branch to see evidence below</footer>
+<footer>Drag to pan · Select a branch for evidence and expert questions below</footer>
 </main>
 <script>
 const $=s=>document.querySelector(s), svg=$('svg'),world=$('#world')
 const send=(type,data={})=>parent.postMessage({isStreamlitMessage:true,type:'streamlit:'+type,...data},'*')
 const resize=()=>send('setFrameHeight',{height:$('main').offsetHeight+2})
 const ctx=document.createElement('canvas').getContext('2d')
-let root,nodes,signature,selected,overview=false,scale=1,x=0,y=0,drag
+let root,nodes,signature,selected,overview=false,scale=.85,x=0,y=0,drag
 function element(parent,tag,props,text){
   const el=document.createElementNS(svg.namespaceURI,tag)
   for(const [key,value] of Object.entries(props))el.setAttribute(key,value)
@@ -172,8 +172,13 @@ window.addEventListener('message',e=>{
   const selectionChanged=selected!==a.selected
   selected=a.selected
   if(selectionChanged&&overview&&nodes[selected].level>1)toggle()
-  draw();if(changed)fit();resize()
+  draw();if(changed)center(0,0,.85);resize()
 })
-new ResizeObserver(()=>{fit();resize()}).observe(svg)
+let width=svg.clientWidth,height=svg.clientHeight
+new ResizeObserver(()=>{
+  x+=(svg.clientWidth-width)/2;y+=(svg.clientHeight-height)/2
+  width=svg.clientWidth;height=svg.clientHeight
+  transform();resize()
+}).observe(svg)
 send('componentReady',{apiVersion:1})
 </script></html>
