@@ -40,8 +40,8 @@ LOCAL_SERVERS=[]
 LOCAL=[]
 CHAT={n:CHAT[n] for n in ('Groq','OpenAI','Claude','Mistral','DeepSeek','OpenRouter')}
 CHAT['DeepSeek']=('openai/deepseek-flash','https://api.deepseek.com')
-CHAT['Folio AI']=('openai/gpt-5.4-nano','https://api.openai.com/v1')
-CHAT['Folio Lite']=CHAT['Folio AI']
+CHAT['Folio AI']=('openai/gpt-5.4-mini','https://api.openai.com/v1')
+CHAT['Folio Lite']=('openai/gpt-5.4-nano','https://api.openai.com/v1')
 WEB=['DuckDuckGo','Wikipedia','You.com','Tavily','Brave','Z-Library']
 PRESETS={'Groq · free plan (18+)':('Groq',['DuckDuckGo'],'General Web'),
          'Academic':('Groq',['PubMed','Europe PMC'],'Academic'),
