@@ -241,7 +241,7 @@ def launch(p,c,keys,action,arg=''):
     job=uid()
     p=dict(p,status='Starting',outcome='running',action=action,local_cpu=False)
     def task():
-        try:run_job(owner,p,job,c,keys,action,arg,backup)
+        try:run_job(owner,p,job,c,keys,action,arg,backup,claude)
         finally:pool.release()
     try:
         from routing import prepare,PROVIDERS
@@ -250,7 +250,12 @@ def launch(p,c,keys,action,arg=''):
         # Article follow-ups retrieve sources only. Co-STORM asks the model.
         route_action='Search' if action=='Ask' and not p['co'] else action
         c,keys,arg=prepare(owner,c,keys,route_action,arg,settings,verified_email())
-        backup=None
+        backup=claude=None
+        from shared_ai import NAME,claude_settings
+        if c['chat']==NAME and c.get('claude_writing') and route_action not in ('Search','Embeddings'):
+            claude=claude_settings(settings,action)
+        else:
+            c.pop('claude_writing',None)
         if c['chat'] in PROVIDERS and keys.get(c['chat'])==settings.get('openai_api_key','').strip():
             from shared_ai import backup_settings,plan
             pool2=backup_settings(settings)
@@ -268,7 +273,7 @@ def launch(p,c,keys,action,arg=''):
 def slots():
     return threading.BoundedSemaphore(1)
 
-def run_job(owner,p,job,c,keys,action,arg,backup=None):
+def run_job(owner,p,job,c,keys,action,arg,backup=None,claude=None):
     """Each subprocess sees a scratch database containing only this project."""
     i=p['id']
     try:
@@ -290,18 +295,19 @@ def run_job(owner,p,job,c,keys,action,arg,backup=None):
                             proc.stdin.write((json.dumps(value)+'\n').encode())
                             proc.stdin.flush()
                         write_line([i,job,c,keys,action,arg,bool(backup)])
-                        if not backup:proc.stdin.close()
+                        pending={n:v for n,v in [('backup',backup),('claude',claude)] if v}
+                        if not pending:proc.stdin.close()
                         while True:
-                            if backup and (Path(tmp)/'.request-backup').exists():
+                            for source in list(pending):
+                                if not (Path(tmp)/('.request-'+source)).exists():continue
                                 from shared_ai import reserve_retry
-                                secret,cap,cents=backup
-                                backup=None
+                                secret,cap,cents=pending.pop(source)
                                 try:
-                                    reserve_retry(owner.db.transaction(),owner.db.collection('folioLimits').document('backup'),cents,cap)
+                                    reserve_retry(owner.db.transaction(),owner.db.collection('folioLimits').document(source),cents,cap)
                                 except Exception:
-                                    secret=None  # Fail closed if the allowance cannot be verified.
+                                    secret=None
                                 write_line(secret)
-                                proc.stdin.close()
+                                if not pending:proc.stdin.close()
                             try:proc.wait(timeout=5)
                             except subprocess.TimeoutExpired:pass
                             raw,busy=con.execute('select data,job from projects where id=?',(i,)).fetchone()

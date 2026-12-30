@@ -201,3 +201,71 @@ def complete(j,messages,limit,test):
     except Exception:
         j.failure='Folio AI request failed. Please try again later.'
         raise Stop(j.failure) from None
+
+# Shared writing is opt-in and uses its own rolling site allowance.
+SONNET='claude-sonnet-4-6'
+CLAUDE_LABEL='Folio AI · Claude'
+CLAUDE_CENTS=100
+
+def claude_settings(settings,action):
+    key=settings.get('anthropic_api_key','').strip()
+    budget=settings.get('claude_budget_usd',180)
+    if not key.startswith('sk-ant-') or type(budget)!=int or not 1<=budget<=200:
+        raise Stop('Check the shared Anthropic key and set claude_budget_usd from 1 to 200.')
+    return key,budget*100,1 if action=='Chat' else CLAUDE_CENTS
+
+def request_claude():
+    import sys
+    from pathlib import Path
+    Path('.request-claude').touch()
+    return json.loads(sys.stdin.readline())
+
+def write_with_claude(j,messages,limit,test):
+    if any(m.get('role') not in ('user','assistant','system') or
+           not isinstance(m.get('content'),str) for m in messages):
+        raise Stop('Shared Claude supports text messages only.')
+    turns=[dict(role=m['role'],content=m['content']) for m in messages if m['role']!='system']
+    system='\n\n'.join(m['content'] for m in messages if m['role']=='system')
+    payload=dict(model=SONNET,max_tokens=limit,messages=turns)
+    if system:payload['system']=system
+    size=len(json.dumps(payload,ensure_ascii=False).encode())+256+64*len(messages)
+    charge=size*300+limit*1500  # $3 input and $15 output per million
+    with j.lock:
+        if not hasattr(j,'claude_key'):
+            j.claude_key=request_claude()
+        if not j.claude_key:
+            raise Unavailable('Shared Claude budget unavailable.')
+        total=getattr(j,'claude_charge',0)+charge
+        if total>(1 if test else CLAUDE_CENTS)*1_000_000:
+            raise Unavailable('Claude job allowance reached.')
+        j.reserve(CLAUDE_LABEL,size+limit,free=True)
+        j.claude_charge=total
+        j.p['usage'][CLAUDE_LABEL]['estimate']+=charge/100_000_000
+    try:
+        with requests.Session() as session:
+            session.trust_env=False
+            response=session.post('https://api.anthropic.com/v1/messages',
+                headers={'x-api-key':j.claude_key,'anthropic-version':'2023-06-01'},
+                timeout=(10,100),allow_redirects=False,json=payload)
+        if response.status_code in (402,429,500,502,503,504,529):
+            raise Unavailable('Shared Claude temporarily unavailable.')
+        if response.status_code in (401,403):
+            raise Stop('Check the shared Claude key and Sonnet access in Anthropic Console.')
+        if response.status_code==400 and 'credit balance is too low' in response.text.lower():
+            raise Unavailable('Shared Claude credits depleted.')
+        if response.status_code!=200:
+            raise Stop(f'Claude received HTTP {response.status_code}.')
+        result=response.json()
+        if result.get('stop_reason')=='refusal':
+            raise Stop('Claude declined this request.')
+        answer='\n'.join(b['text'] for b in result['content'] if b['type']=='text').strip()
+        if not answer:raise Stop('Claude returned no text.')
+        usage=result.get('usage',{})
+        with j.lock:
+            j.p['usage'][CLAUDE_LABEL]['reported']+=usage.get('input_tokens',0)+usage.get('output_tokens',0)
+        return [answer]
+    except (Unavailable,Stop):raise
+    except (requests.Timeout,requests.ConnectionError):
+        raise Unavailable('Claude connection failed.') from None
+    except Exception:
+        raise Stop('Could not read the Claude response.') from None
